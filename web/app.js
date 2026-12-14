@@ -301,10 +301,10 @@ function archive() {
 
 function system() {
   const timing = [
-    ["bootDelayMinutes","开机延迟","分钟",0,1440,"开机后等多久再签到。调大可等网络就绪，调小能更早开始。"],
-    ["dataCooldownSeconds","数据刷新冷却（秒）","",5,3600,"同账号冷却期内直接回传缓存，不重复请求官服",60],
-    ["globalRateLimitSeconds","本地请求频控窗口（秒）","",1,300,"防止外部程序高频刷爆本机数据端口",5],
-    ["requestTimeoutSeconds","请求超时","秒",1,600,"单次请求最多等多久。调大能容忍慢网络，调小可更快结束卡住的请求。"]
+    ["bootDelayMinutes","开机延迟","分钟",0,1440,"开机后开始签到的时间，用于等待网络就绪",2],
+    ["requestTimeoutSeconds","请求超时","秒",1,600,"单次请求等待服务器返回数据的时间，以防网速过慢",90],
+    ["globalRateLimitSeconds","本地请求频控窗口","秒",1,300,"本地程序调用路由获取数据的许可时间间隔",5],
+    ["dataCooldownSeconds","数据刷新冷却窗口","秒",5,3600,"本地程序调用路由获取数据时，在这一冷却时间内直接读缓存，不重复发请求",300]
   ];
   return `<h1>系统设置</h1><section class="settings"><h3>本机服务</h3>
     <small>仅监听 127.0.0.1，端口可选范围 1024–65535。管理界面更换端口后会自动跳转。</small>
@@ -573,11 +573,13 @@ async function click(el) {
     }
     case "uninstall":
       current = p;
-      return popup("卸载插件",`<p>确定卸载「${esc(p.name)}」？保留账号与配置。</p><footer>${button("close","取消")}${button("confirmUninstall","确认卸载",null,"red")}</footer>`);
-    case "confirmUninstall":
-      await request(base(current),"DELETE");
+      return popup("卸载插件",`<p>确定卸载「${esc(p.name)}」？</p><label class="row" style="gap:8px;margin-top:8px;cursor:pointer;justify-content:flex-start"><input id="purgeData" type="checkbox" checked style="width:auto"><span>删除账号与配置</span></label><footer>${button("close","取消")}${button("confirmUninstall","确认卸载",null,"red")}</footer>`);
+    case "confirmUninstall": {
+      const purge = $("#purgeData")?.checked ? "?purgeData=1" : "";
+      await request(base(current)+purge,"DELETE");
       modal.close();
       return refresh();
+    }
     case "example":
       $('#modal input[type=password]').value = "demo-example";
       return flash("已填入模拟登录信息");

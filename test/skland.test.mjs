@@ -163,8 +163,8 @@ test('skland: auth.verify never triggers attendance and checkin handles skipAlre
   })
 })
 
-test('skland: HTTP 403 is strictly failed and never treated as already_signed', async () => {
-  await withMockServer({ endfieldStatus: 403 }, async (worker) => {
+test('skland: HTTP 403 without 10001 duplicate message is failed, while 403+10001 duplicate is already_signed', async () => {
+  await withMockServer({ endfieldStatus: 403, endfieldCode: 403, endfieldMsg: 'Forbidden' }, async (worker) => {
     const secret = JSON.stringify({ kind: 'cred', value: 'demo-cred-12345678' })
     const res = await worker.handle({
       protocolVersion: 1, requestId: 'r3', pluginId: 'skland', operation: 'checkin.run',
@@ -173,6 +173,16 @@ test('skland: HTTP 403 is strictly failed and never treated as already_signed', 
     const ef = res.accounts[0].targets.find(t => t.targetId === 'endfield_90001_1')
     assert.equal(ef.status, 'failed')
     assert.notEqual(ef.status, 'already_signed')
+  })
+
+  await withMockServer({ endfieldStatus: 403, endfieldCode: 10001, endfieldMsg: '请勿重复签到！' }, async (worker) => {
+    const secret = JSON.stringify({ kind: 'cred', value: 'demo-cred-12345678' })
+    const res = await worker.handle({
+      protocolVersion: 1, requestId: 'r3b', pluginId: 'skland', operation: 'checkin.run',
+      accounts: [{ id: 'acc1', label: '官服号', secret }]
+    })
+    const ef = res.accounts[0].targets.find(t => t.targetId === 'endfield_90001_1')
+    assert.equal(ef.status, 'already_signed')
   })
 })
 

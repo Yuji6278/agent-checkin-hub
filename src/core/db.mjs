@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { check } from './plugins.mjs'
 
 export const defaults = {
-  adminPort: 37211, dataPort: 37212, bootDelayMinutes: 2, dataCooldownSeconds: 60, globalRateLimitSeconds: 5,
+  adminPort: 37211, dataPort: 37212, bootDelayMinutes: 2, dataCooldownSeconds: 300, globalRateLimitSeconds: 5,
   requestTimeoutSeconds: 90, batchTimeoutSeconds: 300, theme: 'system'
 }
 

@@ -93,7 +93,7 @@ function maskSecret(value) {
   return `${value.slice(0, 4)}***${value.slice(-4)}`;
 }
 
-async function requestJson(origin, reqPath, { method = 'GET', body, headers, stage = '请求森空岛' } = {}) {
+async function requestJson(origin, reqPath, { method = 'GET', body, headers, stage = '请求森空岛', allow403DuplicateCheck = false } = {}) {
   let response;
   try {
     response = await fetch(origin + reqPath, {
@@ -115,6 +115,12 @@ async function requestJson(origin, reqPath, { method = 'GET', body, headers, sta
     throw new SklandError(`${stage}认证失效（HTTP 401），请重新更新登录凭据。`, { authFailed: true, code: 'HTTP_401' });
   }
   if (response.status === 403) {
+    if (allow403DuplicateCheck) {
+      const payload = await response.json().catch(() => null);
+      if (payload && payload.code === 10001 && DUPLICATE_RE.test(String(payload.message ?? payload.msg ?? ''))) {
+        return payload;
+      }
+    }
     throw new SklandError(`${stage}被服务端拒绝（HTTP 403）。`, { authFailed: false, retryable: false, code: 'HTTP_403' });
   }
   if (!response.ok) {
@@ -283,7 +289,8 @@ async function signSingleRole(role, session) {
     method: 'POST',
     stage: `提交${role.gameName}签到`,
     body: body || undefined,
-    headers
+    headers,
+    allow403DuplicateCheck: true
   });
 
   if (res?.code === 0) {

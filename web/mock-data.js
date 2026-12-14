@@ -2,9 +2,9 @@
 
 function createPreview(theme) {
   const settings = {
-    theme, adminPort: 37211, dataPort: 37212, bootDelayMinutes: 3,
-    dataCooldownSeconds: 60, globalRateLimitSeconds: 5, requestTimeoutSeconds: 10, batchTimeoutSeconds: 300,
-    deployDir: "D:\\Apps\\AgentCheckin", dataDir: "%LocalAppData%\\AgentCheckin"
+    theme, adminPort: 37211, dataPort: 37212, bootDelayMinutes: 2,
+    dataCooldownSeconds: 300, globalRateLimitSeconds: 5, requestTimeoutSeconds: 90, batchTimeoutSeconds: 300,
+    deployDir: "D:\\System Tools\\AgentCheckin", dataDir: "%LocalAppData%\\AgentCheckin"
   };
   const day = offset => {
     const date = new Date();

@@ -384,7 +384,7 @@ test('disabled discovery, icon whitelist, account routes and global timing over 
     assert.deepEqual(Buffer.from(await icon.arrayBuffer()), fs.readFileSync(path.join(icons, 'game.' + ext)))
   }
   for (const name of ['bad.js', '..%2Ficon.svg', 'missing.png']) assert.equal((await call(plugin + '/assets/' + name)).status, 404)
-  assert.equal(hub.settings.dataCooldownSeconds, 60)
+  assert.equal(hub.settings.dataCooldownSeconds, 300)
   for (const dataCooldownSeconds of [4, 3601, 5.5]) assert.equal((await call('/settings', 'PATCH', { dataCooldownSeconds })).status, 400)
   assert.equal((await call('/settings', 'PATCH', { dataCooldownSeconds: 5, globalRateLimitSeconds: 1 })).status, 200)
   hub.patch('example', { enabled: true })
