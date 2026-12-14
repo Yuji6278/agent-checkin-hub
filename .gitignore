@@ -5,6 +5,7 @@ secrets/
 dist/
 runtime/
 prototypes/
+local-plugins/
 *.db
 *.db-wal
 *.db-shm
