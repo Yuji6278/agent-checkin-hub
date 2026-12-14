@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { randomBytes } from 'node:crypto'
 import { pickPath } from './picker.mjs'
+import { getAutoStart, setAutoStart } from './autostart.mjs'
 import { batch } from './scheduler.mjs'
 import { check, object, safeFile } from './plugins.mjs'
 import { clock, daily, defaults, logs, stats } from './db.mjs'
@@ -63,7 +64,7 @@ async function api(hub, req, res, route, query, update, trayIpc) {
       adminPort: hub.settings.adminPort, dataPort: hub.settings.dataPort, dataDir: hub.dataDir, deployDir: hub.deployDir }
     case 'GET /overview': return hub.overview()
     case 'GET /plugins': return hub.list()
-    case 'GET /settings': return hub.settings
+    case 'GET /settings': return { ...hub.settings, ...getAutoStart(hub) }
     case 'PATCH /settings': return update(await read(req))
     case 'POST /settings/reset-port': {
       const { target } = await read(req)
@@ -294,9 +295,11 @@ export async function serveAdmin(hub, { trayIpc = false } = {}) {
       dataCooldownSeconds: [5, 3600], globalRateLimitSeconds: [1, 300], requestTimeoutSeconds: [1, 600], batchTimeoutSeconds: [1, 3600] }
     for (const [key, value] of Object.entries(input)) {
       if (key === 'theme') check(['system', 'light', 'dark'].includes(value))
+      else if (key === 'autoStart') check(typeof value === 'boolean')
       else check(Object.hasOwn(limits, key) && Number.isInteger(value) &&
         value >= limits[key][0] && value <= limits[key][1])
     }
+    if (!initial && Object.hasOwn(input, 'autoStart')) setAutoStart(hub, input.autoStart)
     const pending = new Map()
     changing = true
     try {
@@ -315,7 +318,8 @@ export async function serveAdmin(hub, { trayIpc = false } = {}) {
         servers.get(field)?.close()
         servers.set(field, server)
       }
-      return pending.has('adminPort') && !initial ? { settings: next, redirectUrl: hub.adminUrl() } : next
+      const withAuto = { ...next, ...getAutoStart(hub) }
+      return pending.has('adminPort') && !initial ? { settings: withAuto, redirectUrl: hub.adminUrl() } : withAuto
     } catch (error) {
       for (const server of pending.values()) server.close()
       throw error

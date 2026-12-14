@@ -317,6 +317,9 @@ function system() {
     ${["admin","data"].map((target,i)=>`<form data-form="port" data-target="${target}" class="row">
       <label>${i?"对外数据端口":"管理界面端口"}：<input type="number" name="port" required min="1024" max="65535" value="${settings[target+"Port"]}"></label>
       <button>保存</button>${button("default","恢复默认")}<small>默认 ${37211+i}</small></form>`).join("")}
+    <div class="row folder" style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line)"><div><b>开机自动启动</b>
+      <small>登录 Windows 后在系统托盘静默启动后台服务（写入当前用户启动项，无需管理员权限）。</small></div>
+      ${toggle("autoStart",Boolean(settings.autoStart),"开机自动启动")}</div>
     </section><form data-form="settings"><section class="settings"><h3>调度与请求</h3>
       <small>以下设置对所有插件生效。</small>
       ${timing.map(([key,label,unit,min,max,help,fallback])=>`<label>${label}<input type="number" required min="${min}" max="${max}" name="${key}" value="${settings[key] ?? fallback}">${unit}</label><small>${help}</small>`).join("")}
@@ -598,6 +601,8 @@ async function click(el) {
       $("#oauth").textContent = "授权成功";
       $("#modal .primary").disabled = false;
       return;
+    case "autoStart":
+      return saveSettings({autoStart:!settings.autoStart});
     case "default": return saveSettings(null,el.closest("form").dataset.target);
     case "deploy":
     case "data":

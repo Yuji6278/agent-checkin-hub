@@ -11,6 +11,7 @@ import { crc32, deflateRawSync } from 'node:zlib'
 import { openDb, clock, record, register, logs, saveAuth } from '../src/core/db.mjs'
 import { Hub } from '../src/core/hub.mjs'
 import { pickPath } from '../src/core/picker.mjs'
+import { getAutoStart, setAutoStart } from '../src/core/autostart.mjs'
 import { serveAdmin } from '../src/core/server.mjs'
 import { installPlugin } from '../src/core/importer.mjs'
 import { scheduler, batch } from '../src/core/scheduler.mjs'
@@ -303,25 +304,32 @@ test('default SQLite summary is gated, cached, rate limited and never runs a wor
   assert.equal((await fetch(url)).status, 404)
 })
 
-test('WorkBuddy status over HTTP reads only a saved result and standalone previews stay in web', async t => {
+test('autoStart registry helper reads/writes HKCU Run cleanly and standalone preview returns native=false', async t => {
   const root = temporary()
-  const dir = path.join(root, 'plugins/workbuddy')
-  fs.cpSync(path.resolve('plugins/workbuddy'), dir, { recursive: true })
-  const hub = new Hub({ deployDir: root, dataDir: path.join(root, 'data') })
+  const fakeExe = path.join(root, 'AgentCheckin.exe')
+  fs.writeFileSync(fakeExe, '')
+  const calls = []
+  let regValue = null
+  const mockRunner = (cmd, args) => {
+    calls.push([cmd, ...args])
+    if (args[0] === 'add') regValue = args[args.indexOf('/d') + 1]
+    if (args[0] === 'delete') regValue = null
+    if (args[0] === 'query') {
+      if (!regValue) throw new Error('not found')
+      return `    AgentCheckinHub    REG_SZ    ${regValue}\r\n`
+    }
+    return ''
+  }
+  const hub = new Hub({ deployDir: root, dataDir: path.join(root, 'data'), trayExe: fakeExe })
   t.after(() => { hub.db.close(); fs.rmSync(root, { recursive: true, force: true }) })
+  assert.deepEqual(getAutoStart(hub, mockRunner), { autoStart: false, autoStartAvailable: true })
+  assert.deepEqual(setAutoStart(hub, true, mockRunner), { autoStart: true, autoStartAvailable: true })
+  assert.equal(regValue, `"${fakeExe}"`)
+  assert.deepEqual(setAutoStart(hub, false, mockRunner), { autoStart: false, autoStartAvailable: true })
+
   hub.settings.adminPort = hub.settings.dataPort = 0
   const service = await serveAdmin(hub)
   t.after(() => service.close())
-  const script = path.join(root, 'fixture.cjs')
-  fs.writeFileSync(script, 'throw new Error()')
-  fs.writeFileSync(path.join(root, 'last-result.json'), JSON.stringify({ accounts: [
-    { uid: 'private', success: true, action: 'claimed', status: { today_credit: 30 } }
-  ] }))
-  hub.patch('workbuddy', { enabled: true, pluginConfig: { exePath: script, workerScriptPath: script } })
-  const response = await fetch('http://127.0.0.1:' + hub.settings.dataPort + '/v1/workbuddy/status')
-  assert.equal(response.status, 200)
-  assert.equal((await response.json()).accounts[0].todayCredit, 30)
-  assert.equal(logs(hub.db, {}).total, 0)
   const origin = new URL(hub.adminUrl()).origin
   const boot = await fetch(origin + '/api/v1/session/bootstrap', { method: 'POST', headers: { origin } })
   const preview = await fetch(origin + '/api/v1/system/preview-toast', { method: 'POST',

@@ -2,7 +2,7 @@
 
 function createPreview(theme) {
   const settings = {
-    theme, adminPort: 37211, dataPort: 37212, bootDelayMinutes: 2,
+    theme, adminPort: 37211, dataPort: 37212, autoStart: false, autoStartAvailable: true, bootDelayMinutes: 2,
     dataCooldownSeconds: 300, globalRateLimitSeconds: 5, requestTimeoutSeconds: 90, batchTimeoutSeconds: 300,
     deployDir: "D:\\System Tools\\AgentCheckin", dataDir: "%LocalAppData%\\AgentCheckin"
   };
