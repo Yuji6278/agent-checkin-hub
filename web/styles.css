@@ -20,7 +20,7 @@ header { background:var(--card); border-bottom:1px solid var(--line) }
 }
 .bar { min-height:70px; gap:6%; }
 .brand { font-size:19px; font-weight:700; letter-spacing:-.5px }
-.brand svg { width:35px }
+.brand-mark { width:40px; height:40px }
 .local,.actions,.hint,.heading>.plain,.tools>.primary,dialog .badge { margin-left:auto }
 .local { gap:20px; color:var(--muted); font-size:13px }
 .dot:before { content:""; display:inline-block; width:8px; height:8px; background:#19ad77; border-radius:50%; margin-right:8px }
@@ -108,7 +108,7 @@ dialog .row:has(input) { margin-top:6px }
 textarea { width:100%; height:90px; resize:vertical }
 footer { justify-content:flex-end; margin-top:24px }
 #flash:not(:empty),#tip { position:fixed; background:#243045; color:white; padding:9px 15px; border-radius:9px; z-index:5; pointer-events:none; font-size:13px }
-#flash:not(:empty) { bottom:28px; left:50%; transform:translateX(-50%) }
+#flash:not(:empty) { top:18px; left:50%; transform:translateX(-50%) }
 aside { position:fixed; left:18px; bottom:18px; width:min(360px,90%) }
 .notice { position:relative; box-shadow:0 12px 48px #10234333; border-radius:14px; animation:slide .22s ease-out }
 @keyframes slide { from { opacity:0; transform:translateY(16px) } }
@@ -169,7 +169,7 @@ select option { color:var(--ink); background:var(--card) }
 .logo { height:44px; flex:none; display:grid; place-items:center; background:var(--soft); color:var(--accent); position:relative; overflow:hidden }
 .logo img { position:absolute; width:100%; height:100%; object-fit:contain; background:var(--card) }
 .logo:has(img) .icon { visibility:hidden }
-.fresh,[data-action=import] { border-color:var(--accent); box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 8%,transparent) }
+.fresh,[data-action=import],.path-picker button { border-color:var(--accent); box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 8%,transparent) }
 .identity,h3,.details,.log,.folder,dialog,.notice { overflow-wrap:anywhere; min-width:0 }
 .identity h3 small { font-weight:400; margin:0 }
 .config .plain { color:var(--ink) }
@@ -209,4 +209,15 @@ body[aria-busy] { cursor:progress }
   .config { gap:6px }
   .segment button { padding:6px }
   .logo { height:33px }
+}
+
+.endpoint { padding:0 24px 12px 63px; background:var(--soft); gap:8px }
+.endpoint code { min-width:0; user-select:all }
+.endpoint button { font-size:13px; padding:3px 8px }
+#modal:has(.path-picker) { width:min(740px,96%) }
+.path-picker { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin-top:6px }
+.path-picker input { flex:1 1 240px; margin:0 }
+@media(max-width:800px) {
+  .endpoint { padding-inline:18px }
+  .path-picker input { flex-basis:100% }
 }

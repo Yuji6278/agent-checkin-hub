@@ -11,6 +11,12 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args.Length > 0 && (args[0] == "--pick-file" || args[0] == "--pick-folder"))
+        {
+            Application.EnableVisualStyles();
+            return PickPath(args);
+        }
+
         int dpapi = Array.IndexOf(args, "--dpapi");
         if (dpapi >= 0)
             return Transform(dpapi + 1 < args.Length ? args[dpapi + 1] : "");
@@ -67,6 +73,56 @@ internal static class Program
         catch (Exception ex)
         {
             MessageBox.Show(ex.Message, "Agent Checkin Hub", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return 1;
+        }
+    }
+
+    private static int PickPath(string[] args)
+    {
+        string title = "", filter = "", initial = "", selected = "";
+        for (int i = 1; i < args.Length; i += 2)
+        {
+            if (i + 1 >= args.Length) return 2;
+            switch (args[i])
+            {
+                case "--title": title = args[i + 1]; break;
+                case "--filter": filter = args[i + 1]; break;
+                case "--initial": initial = args[i + 1]; break;
+                default: return 2;
+            }
+        }
+        try
+        {
+            bool file = File.Exists(initial);
+            string directory = file ? Path.GetDirectoryName(Path.GetFullPath(initial))
+                : Directory.Exists(initial) ? Path.GetFullPath(initial) : "";
+            using (var owner = new Form {
+                TopMost = true, ShowInTaskbar = false, Opacity = 0, FormBorderStyle = FormBorderStyle.None,
+                StartPosition = FormStartPosition.CenterScreen, Size = new System.Drawing.Size(1, 1)
+            })
+            {
+                owner.Show();
+                if (args[0] == "--pick-file")
+                {
+                    using (var dialog = new OpenFileDialog {
+                        Title = title, Filter = filter, InitialDirectory = directory,
+                        FileName = file ? Path.GetFileName(initial) : "", RestoreDirectory = true
+                    })
+                        if (dialog.ShowDialog(owner) == DialogResult.OK) selected = dialog.FileName;
+                }
+                else
+                {
+                    using (var dialog = new FolderBrowserDialog { Description = title, SelectedPath = directory })
+                        if (dialog.ShowDialog(owner) == DialogResult.OK) selected = dialog.SelectedPath;
+                }
+            }
+            byte[] bytes = Encoding.UTF8.GetBytes(selected.Length == 0 ? "" : Path.GetFullPath(selected));
+            using (var output = Console.OpenStandardOutput()) output.Write(bytes, 0, bytes.Length);
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine("Picker failed: " + ex.GetType().Name);
             return 1;
         }
     }

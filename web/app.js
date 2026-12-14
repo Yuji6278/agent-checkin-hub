@@ -11,7 +11,7 @@ const systemDark = matchMedia("(prefers-color-scheme: dark)");
 const request = api.request;
 let page = 0, current, editing, flashTimer, selected, pendingZip, imported;
 let plugins = [], settings, summary, stats, archivePage;
-let days = 30, metric = "checkinRate", busy = false;
+let days = api.forceMock ? 120 : 30, metric = "checkinRate", busy = false;
 let filters = {plugin:"", status:"", date:"", page:1, pageSize:20};
 const opened = new Set();
 const esc = value => String(value ?? "").replace(/[&<>"']/g, c =>
@@ -32,6 +32,9 @@ const paths = {
   server: "M3 4h18v6H3zM3 14h18v6H3zM7 7h1m-1 10h1",
   pencil: "M4 16 16 4l4 4L8 20l-5 1zM14 6l4 4",
   user: "M15 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M3 21a8 7 0 0 1 16 0M18 5q6 3 0 6m1 4q3 1 3 5",
+  copy:"M9 9h12v12H9zM5 15H3V3h12v2",
+  file:"M5 3h9l5 5v13H5zM14 3v6h5",
+  folder:"M2 6h8l2 3h10v11H2z",
   plus: "M12 5v14M5 12h14", check:"M4 12l5 5L20 6"
 };
 function icon(name) {
@@ -98,7 +101,8 @@ function overview() {
 
 function pluginCard(p,i) {
   const status = p.todayStatus || {};
-  const data = p.externalData || {};
+  const data = p.externalData;
+  const routes = data.routes?.length ? data.routes : [{path:`/v1/plugins/${encodeURIComponent(p.id)}/summary`}];
   const fresh = imported === p.id && !p.enabled;
   function badge(label, value) {
     if (!p.enabled) return `<span class="badge">${label} 停用</span>`;
@@ -116,28 +120,35 @@ function pluginCard(p,i) {
     <div class="config">
       ${button("autoTime","自动签到 "+esc(p.schedule.autoTime || "未设置"),"pencil","plain")}
       ${button("resetTime","日切点 "+esc(p.schedule.resetTime),"pencil","plain")}
-      ${data.routes?.length ? `<div class="row gateway">${toggle("gateway",data.enabled,esc(p.name)+"对外数据接口")}${button("route","对外数据接口",opened.has(p.id)?"up":"down","plain")}</div>` : ""}
+      <div class="row gateway">${toggle("gateway",data.enabled,esc(p.name)+"对外数据接口")}${button("route","对外数据接口",opened.has(p.id)?"up":"down","plain")}</div>
       <span class="hint blue">${fresh?"已导入，确认说明后可手动启用":""}</span>
       ${button("readme","插件说明",null,"plain",!p.hasReadme)}
       ${p.protected || p.isProtected ? "" : button("uninstall","卸载",null,"plain red")}
     </div>
+    ${routes.map(r=>`<div class="row endpoint"><code>http://127.0.0.1:${settings.dataPort}${esc(r.path || r)}</code>
+      ${button("copyRoute","复制","copy","blue")}</div>`).join("")}
     ${opened.has(p.id) ? routeForm(p) : ""}
   </section>`;
 }
 
+function roleOptions(p, account, binding = {}) {
+  const roles = p.accounts.filter(a=>!account || accountId(a)===account).flatMap(a=>a.roles || a.meta?.roles || []);
+  const options = new Map(roles.map(r=>[String(r.roleId ?? r.id ?? r),r.label || r.name || r.roleId || r.id || r]));
+  if (binding.roleId && !options.has(binding.roleId)) options.set(binding.roleId,binding.roleLabel || binding.roleId);
+  return `<option value="">自动选择</option>` + [...options].map(([id,label])=>
+    `<option value="${esc(id)}" ${id===binding.roleId?"selected":""}>${esc(label)}</option>`).join("");
+}
 function routeForm(p) {
   const data = p.externalData;
   const binding = data.binding || {};
-  const roles = p.accounts.flatMap(a=>a.roles || a.meta?.roles || []);
+  const hasRoles = p.id==="skland" || binding.roleId || p.accounts.some(a=>a.roles?.length || a.meta?.roles?.length);
   return `<form class="route" data-form="binding">
-    ${data.routes.map(r=>`<code>GET ${esc(r.path || r)}</code>`).join("")}
     <label>展示账号<select name="accountId"><option value="">未绑定</option>
       ${p.accounts.map(a=>`<option value="${esc(accountId(a))}" ${accountId(a)===binding.accountId?"selected":""}>${esc(a.label)}</option>`).join("")}
     </select></label>
-    <label>角色 ID<input name="roleId" list="roles-${esc(p.id)}" value="${esc(binding.roleId)}"></label>
-    <datalist id="roles-${esc(p.id)}">${roles.map(r=>`<option value="${esc(r.roleId ?? r.id ?? r)}">${esc(r.name)}</option>`).join("")}</datalist>
-    <label>缓存秒数<input type="number" min="5" max="3600" required name="cooldownSeconds" value="${data.cooldownSeconds ?? data.routes[0]?.refreshCooldownSeconds ?? 60}"></label>
-    <label>频控秒数<input type="number" min="1" max="300" required name="rateLimitSeconds" value="${data.rateLimitSeconds ?? data.routes[0]?.rateLimitWindowSeconds ?? 5}"></label>
+    ${hasRoles?`<label>副屏角色<select name="roleId">${roleOptions(p,binding.accountId,binding)}</select></label>`:""}
+    <label>缓存秒数<input type="number" min="5" max="3600" required name="cooldownSeconds" value="${data.cooldownSeconds ?? data.routes?.[0]?.refreshCooldownSeconds ?? 60}"></label>
+    <label>频控秒数<input type="number" min="1" max="300" required name="rateLimitSeconds" value="${data.rateLimitSeconds ?? data.routes?.[0]?.rateLimitWindowSeconds ?? 5}"></label>
     <button>保存接口设置</button></form>`;
 }
 function panelTitle(title) {
@@ -188,9 +199,11 @@ function login(action,a) {
   const fields = (ui.fields || []).map((f,i)=>{
     const secret = f.type?.startsWith("secret") || f.type==="password";
     const value = secret ? "" : f.key==="alias" && a ? a.label : current.pluginConfig?.[f.key] ?? f.value ?? f.default ?? "";
-    return `<label>${esc(f.label)}<input name="${esc(f.key)}" type="${secret?"password":"text"}"
-      value="${esc(value)}" autocomplete="off" placeholder="${esc(f.placeholder)}" ${f.required?"required":""}>
-      ${api.offline && ui.mode==="external_client"?`<input type="file" data-path="${i}">`:""}</label>`;
+    const picker = f.type==="file_path" || (!secret && ui.mode==="external_client" && /path|exe|config|路径|文件|目录/i.test(f.key+f.label));
+    const input = `<input id="field-${i}" name="${esc(f.key)}" type="${secret?"password":"text"}"
+      value="${esc(value)}" autocomplete="off" placeholder="${esc(f.placeholder)}" ${f.required?"required":""}>`;
+    return `<label for="field-${i}">${esc(f.label)}</label>` + (picker ? `<div class="path-picker" data-index="${i}">${input}
+      ${button("file","选择文件","file","blue")}${button("folder","选择文件夹","folder","blue")}</div>` : input);
   }).join("");
   popup(action==="paths"?"配置路径":esc(ui.title || (a?"重新登录":"添加登录")),`<form data-form="${action==="paths"?"paths":"login"}">
     <ol>${(ui.steps||[]).map(t=>`<li>${esc(t)}</li>`).join("")}</ol>
@@ -393,9 +406,10 @@ systemDark.addEventListener("change",()=>applyTheme($("#theme").value));
 
 async function refresh() {
   [summary,plugins,settings] = await Promise.all([request("/overview"),request("/plugins"),request("/settings")]);
+  for (const p of plugins) p.externalData ??= {enabled:true, routes:[]};
   current = plugins.find(p=>p.id===current?.id);
   applyTheme(settings.theme || "system");
-  $(".dot").textContent = api.offline?"离线预览模式":"本机运行中";
+  $(".dot").textContent = api.forceMock?"独立前端验收模式（纯模拟数据）":api.offline?"离线预览模式":"本机运行中";
   $(".dot").classList.toggle("offline",api.offline);
   $("#theme").disabled = false;
   if (drawer.open && current) accountsPanel();
@@ -454,6 +468,15 @@ async function click(el) {
     case "good":
     case "bad": {
       const bad = action==="bad";
+      $("aside").replaceChildren();
+      if (!api.offline) {
+        const {native} = await request("/system/preview-toast","POST",{level:bad?"error":"ok"});
+        if (native===true) {
+          modal.close();
+          return flash("已在桌面左下角展示");
+        }
+        if (native!==false) throw new Error("未收到通知预览结果");
+      }
       const result = await logs({status:bad?"anomaly":"ok",page:1,pageSize:20});
       modal.close();
       return notify(result.items[0],bad,bad?"存在异常":"全部正常",bad?"请查看保活与签到异常详情":"账号保活与签到均正常");
@@ -470,6 +493,27 @@ async function click(el) {
     case "checkinRate": metric = action; break;
     case "all": return checkin();
     case "test": return checkin(p);
+    case "file":
+    case "folder": {
+      const picker = el.closest(".path-picker");
+      const field = current.authUi.fields[picker.dataset.index];
+      const input = picker.querySelector("input");
+      const result = await api.pickPath({mode:action, accept:field.accept, title:field.label, initialPath:input.value});
+      if (result.cancelled || !result.path) return;
+      input.value = result.path;
+      if (api.offline) flash("已填入模拟路径，未访问本机文件");
+      return;
+    }
+    case "copyRoute": {
+      const code = el.closest(".endpoint").querySelector("code");
+      try {
+        await navigator.clipboard.writeText(code.textContent);
+      } catch {
+        window.getSelection().selectAllChildren(code);
+        if (!document.execCommand("copy")) return flash("已选中地址，请按 Ctrl+C 复制");
+      }
+      return flash("接口地址已复制");
+    }
     case "route":
       if (opened.has(p.id)) opened.delete(p.id);
       else opened.add(p.id);
@@ -543,7 +587,7 @@ async function click(el) {
       await request("/system/open-dir","POST",{target:action});
       return flash("已请求打开目录");
     case "import": return importBox();
-    case "sample": return upload(new File([],"example.zip"));
+    case "sample": return upload(new File([],"demo-checkin.zip"));
     case "overwrite": return upload(pendingZip,true);
   }
   render();
@@ -564,7 +608,7 @@ async function submit(form) {
       const {accountId,roleId,cooldownSeconds,rateLimitSeconds} = fields;
       const binding = accountId || roleId ? {
         accountId:accountId || null, roleId:roleId || null,
-        roleLabel:roleId===p.externalData.binding?.roleId ? p.externalData.binding.roleLabel : roleId || null
+        roleLabel:roleId ? form.elements.roleId.selectedOptions[0].textContent : null
       } : null;
       return patch(p,{externalData:{binding,cooldownSeconds:Number(cooldownSeconds),rateLimitSeconds:Number(rateLimitSeconds)}});
     }
@@ -617,10 +661,13 @@ document.addEventListener("submit",event=>{
 });
 document.addEventListener("change",event=>{
   const el = event.target;
-  const {filter,path} = el.dataset;
+  const {filter} = el.dataset;
+  if (el.name==="accountId" && el.closest('[data-form="binding"]') && el.form.elements.roleId) {
+    const plugin = plugins.find(p=>p.id===el.closest("[data-id]").dataset.id);
+    el.form.elements.roleId.innerHTML = roleOptions(plugin,el.value);
+  }
   if (el.id==="theme") return perform(()=>saveSettings({theme:el.value}));
   if (el.id==="zip") return perform(()=>upload(el.files[0]));
-  if (path && el.files.length) el.previousElementSibling.value = "D:\\Demo\\"+el.files[0].name;
   if (filter) perform(()=>historyPage({...filters,[filter]:filter==="pageSize"?Number(el.value):el.value,page:1}));
 });
 for (const event of ["dragover","dragleave","drop"]) {

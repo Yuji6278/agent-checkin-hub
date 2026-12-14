@@ -9,7 +9,8 @@ export function state(hub) {
     summaryText: `本日签到 ${checkinSummary.done}/${checkinSummary.total} · 保活异常 ${authSummary.failed}` }
 }
 
-export async function batch(hub, trigger = 'manual', plugins = hub.list().filter(p => p.enabled)) {
+export async function batch(hub, trigger = 'manual', plugins = hub.list().filter(p => p.enabled),
+  { notifyToast = true } = {}) {
   check(plugins.every(p => p.enabled), '请先启用插件', 409)
   for (const p of plugins) hub.available(p.id)
   const { lastInsertRowid: batchId } = hub.db.prepare('INSERT INTO batches(run_at,trigger) VALUES(?,?)')
@@ -20,7 +21,7 @@ export async function batch(hub, trigger = 'manual', plugins = hub.list().filter
   const summary = { total: results.length, failed: failed.length, ok: results.length - failed.length }
   hub.db.prepare('UPDATE batches SET summary_json=? WHERE id=?').run(JSON.stringify(summary), batchId)
   hub.emit(state(hub))
-  if (results.length) hub.emit({ type: 'toast', level: failed.length ? 'error' : 'ok',
+  if (notifyToast !== false && results.length) hub.emit({ type: 'toast', level: failed.length ? 'error' : 'ok',
     title: failed.length ? '每日签到有异常' : '每日签到完成',
     lines: results.map(r => r.pluginName + (r.isAnomaly ? ' · 异常' : ' · 正常')),
     detailUrl: hub.adminUrl() + '#logs/' + (failed[0] ?? results[0]).id, durationSeconds: 12 })

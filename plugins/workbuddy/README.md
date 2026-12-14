@@ -19,3 +19,7 @@
 
 - 距离 `expiresAt` ≤ 7 天时自动标记为 `expiring` 提醒去客户端续期；已过期标记 `expired`。
 - `targets[].details` 包含 `todayCredit`（本日积分）、`streakDays`（连续天数）、`totalCredits`（总积分）与 `activityName`（活动名）。
+
+## 只读数据接口
+
+`GET /v1/workbuddy/status` 只读取适配器目录中的 `last-result.json`，不会启动签到或读取备份凭据。返回 `{ complete, accounts }`，每项仅含匿名序号 `label`、`checkinStatus`、`todayCredit`、`streakDays`、`totalCredits`、`authStatus` 与 `expiresAt`。这些数值来自最近一次保存的结果，不保证是今天的数据。绑定账号时仅返回该账号；无可用快照时网关返回 503。可在管理页关闭接口。

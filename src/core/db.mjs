@@ -17,7 +17,7 @@ export function openDb(dataDir) {
     CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS plugins(
       id TEXT PRIMARY KEY,enabled INTEGER DEFAULT 0,sort_order INTEGER,reset_time TEXT,auto_time TEXT,
-      external_enabled INTEGER DEFAULT 0,external_binding TEXT DEFAULT 'null',cooldown_seconds INTEGER,
+      external_enabled INTEGER DEFAULT 1,external_binding TEXT DEFAULT 'null',cooldown_seconds INTEGER,
       rate_limit_seconds INTEGER,plugin_config_json TEXT DEFAULT '{}');
     CREATE TABLE IF NOT EXISTS accounts(
       plugin_id TEXT,account_id TEXT,label TEXT,source TEXT,sort_order INTEGER,masked_secret TEXT,
@@ -48,8 +48,8 @@ export function transaction(db, fn) {
 }
 
 export function register(db, plugin) {
-  db.prepare(`INSERT OR IGNORE INTO plugins(id,sort_order,reset_time,auto_time)
-    VALUES (?,(SELECT coalesce(max(sort_order),-1)+1 FROM plugins),?,?)`)
+  db.prepare(`INSERT OR IGNORE INTO plugins(id,sort_order,reset_time,auto_time,external_enabled)
+    VALUES (?,(SELECT coalesce(max(sort_order),-1)+1 FROM plugins),?,?,1)`)
     .run(plugin.id, plugin.schedule?.resetTime ?? '00:00', plugin.schedule?.defaultAutoTime ?? '00:10')
 }
 

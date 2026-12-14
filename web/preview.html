@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="referrer" content="no-referrer">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agent Checkin Hub · 独立前端验收</title>
+  <link rel="icon" href="favicon.ico">
+  <link rel="icon" type="image/svg+xml" href="brand-icon.svg">
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="mock-data.js"></script>
+  <script defer src="api.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body data-force-mock="1">
+  <header><div class="wrap bar">
+    <div class="brand"><img class="brand-mark" src="brand-icon.svg" alt="">Agent Checkin Hub</div>
+    <nav aria-label="主要功能"></nav>
+    <div class="row local"><span class="dot" role="status">独立前端验收模式（纯模拟数据）</span>
+      <select aria-label="主题" id="theme" disabled>
+        <option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option>
+      </select>
+    </div>
+  </div></header>
+  <main class="wrap"></main>
+  <dialog id="drawer"></dialog>
+  <dialog id="modal"></dialog>
+  <aside aria-live="polite"></aside>
+  <div id="tip" hidden></div>
+  <div id="flash" role="status"></div>
+</body>
+</html>

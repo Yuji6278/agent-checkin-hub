@@ -15,6 +15,7 @@ export class Hub {
     this.deployDir = deployDir
     this.dataDir = dataDir
     this.emit = emit
+    this.trayExe = trayExe
     this.vault = vault ?? createVault(dataDir, trayExe)
     this.plugins = scanPlugins(deployDir)
     this.db = openDb(dataDir)
@@ -33,7 +34,10 @@ export class Hub {
       resetTime: row.reset_time, autoTime: row.auto_time }
     const last = this.db.prepare(`SELECT * FROM logs WHERE plugin_id=? AND business_date=?
       ORDER BY id DESC LIMIT 1`).get(id, clock(schedule).businessDate)
-    const routes = externalData?.routes ?? []
+    const routes = externalData?.routes?.length ? externalData.routes : [{
+      id: 'default-summary', path: `/v1/plugins/${id}/summary`, description: '本日签到与保活摘要（只读）',
+      refreshCooldownSeconds: 60, maxStaleSeconds: 900, rateLimitMaxRequests: 10
+    }]
     return { id, name, version, description, enabled: !!row.enabled, sortOrder: row.sort_order,
       iconUrl: icon ? '/api/v1/plugins/' + id + '/icon' : null, hasReadme: true,
       capabilities, runtime, authUi: authUi ?? { mode: 'none' }, schedule,
@@ -66,7 +70,7 @@ export class Hub {
     check(typeof enabled === 'boolean' && typeof external === 'boolean')
     check(typeof resetTime === 'string' && timePattern.test(resetTime) &&
       (autoTime === null || typeof autoTime === 'string' && timePattern.test(autoTime)))
-    check(!external || p.capabilities.includes('data.query') && p.externalData.routes.length)
+    check(!external || !this.plugins.get(id).externalData?.routes?.length || p.capabilities.includes('data.query'))
     check(binding === null || object(binding) && Object.entries(binding).every(([k, v]) =>
       ['accountId', 'roleId', 'roleLabel'].includes(k) && (v === null || typeof v === 'string')))
     for (const [value, min, max] of [[cooldownSeconds, 5, 3600], [rateLimitSeconds, 1, 300]]) {

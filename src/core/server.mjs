@@ -4,6 +4,7 @@ import http from 'node:http'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { randomBytes } from 'node:crypto'
+import { pickPath } from './picker.mjs'
 import { batch } from './scheduler.mjs'
 import { check, object, safeFile } from './plugins.mjs'
 import { clock, defaults, logs, stats } from './db.mjs'
@@ -54,7 +55,7 @@ function file(res, dir, name, icon = false) {
   res.end(data)
 }
 
-async function api(hub, req, res, route, query, update) {
+async function api(hub, req, res, route, query, update, trayIpc) {
   const method = req.method
   const key = method + ' ' + route
   switch (key) {
@@ -76,14 +77,27 @@ async function api(hub, req, res, route, query, update) {
     case 'POST /plugins/import':
       check(/^application\/(zip|octet-stream)(;|$)/i.test(req.headers['content-type'] ?? ''), '请上传 ZIP', 415)
       return hub.install(await read(req, true), query.overwrite === '1')
-    case 'POST /checkin/all': return batch(hub)
+    case 'POST /checkin/all': return batch(hub, 'manual', undefined, { notifyToast: false })
+    case 'POST /system/pick-path': return pickPath(hub, await read(req))
+    case 'POST /system/preview-toast': {
+      const { level } = await read(req)
+      check(['ok', 'error'].includes(level))
+      if (trayIpc) hub.emit({ type: 'toast', level, title: level === 'ok' ? '每日签到完成' : '每日签到有异常',
+        lines: [level === 'ok' ? '通知预览 · 签到成功，保活正常' : '通知预览 · 账号登录已过期，请重新登录'],
+        detailUrl: hub.adminUrl() + '#logs', durationSeconds: 12 })
+      return { native: trayIpc }
+    }
     case 'POST /system/open-dir': {
       const { target } = await read(req)
       check(['deploy', 'data'].includes(target))
-      const child = spawn('explorer.exe', [target === 'deploy' ? hub.deployDir : hub.dataDir],
-        { windowsHide: true, detached: true, stdio: 'ignore' })
-      await once(child, 'spawn')
-      child.unref()
+      const dir = path.resolve(target === 'deploy' ? hub.deployDir : hub.dataDir)
+      fs.mkdirSync(dir, { recursive: true })
+      if (trayIpc) hub.emit({ type: 'open_dir', path: dir })
+      else {
+        const child = spawn('explorer.exe', [dir], { windowsHide: false, detached: true, stdio: 'ignore' })
+        await once(child, 'spawn')
+        child.unref()
+      }
       return {}
     }
   }
@@ -111,7 +125,7 @@ async function api(hub, req, res, route, query, update) {
     }
     case 'PUT/accounts/order': return hub.order(input.accountIds, id)
     case 'POST/checkin': {
-      const { batchId, results } = await batch(hub, 'manual', [p])
+      const { batchId, results } = await batch(hub, 'manual', [p], { notifyToast: false })
       return { batchId, result: results[0] }
     }
   }
@@ -139,16 +153,22 @@ async function snapshot(hub, req, pathname) {
   cache.requests.push(now)
   if (!cache.pending && now - cache.attempted >= cooldown) {
     cache.attempted = now
-    const { binding } = p.externalData
-    const selected = binding?.accountId ? p.accounts.filter(a => a.id === binding.accountId) : p.accounts.slice(0, 1)
-    check(!binding?.accountId || selected.length, '绑定账号不可用', 503)
-    cache.pending = hub.execute(p, 'data.query', { routeId: route.id, binding }, selected)
-      .then(({ details }) => {
-        if (details?.routeId === route.id && object(details.data)) {
-          cache.data = details.data
-          cache.fetched = Date.now()
-        }
-      }).catch(() => {}).finally(() => { cache.pending = null })
+    if (!hub.plugins.get(p.id).externalData?.routes?.length) {
+      const { authOk, checkinOk, lastRunAt } = p.todayStatus
+      cache.data = { pluginId: p.id, businessDate: clock(p.schedule).businessDate, authOk, checkinOk, lastRunAt }
+      cache.fetched = now
+    } else {
+      const { binding } = p.externalData
+      const selected = binding?.accountId ? p.accounts.filter(a => a.id === binding.accountId) : p.accounts.slice(0, 1)
+      check(!binding?.accountId || selected.length, '绑定账号不可用', 503)
+      cache.pending = hub.execute(p, 'data.query', { routeId: route.id, binding }, selected)
+        .then(({ details }) => {
+          if (details?.routeId === route.id && object(details.data)) {
+            cache.data = details.data
+            cache.fetched = Date.now()
+          }
+        }).catch(() => {}).finally(() => { cache.pending = null })
+    }
   }
   await cache.pending
   check(cache.data && Date.now() - cache.fetched <= stale && hub.snapshots.get(pathname) === cache,
@@ -197,7 +217,7 @@ export async function serveAdmin(hub, { trayIpc = false } = {}) {
     }
     if (req.method !== 'GET' || route !== '/health') check(valid, '请建立管理会话', 403, 'SESSION_REQUIRED')
     if (req.method !== 'GET') check(req.headers['x-csrf-token'] === session.csrfToken, 'CSRF 无效', 403, 'BAD_CSRF')
-    const data = await api(hub, req, res, route, Object.fromEntries(url.searchParams), update)
+    const data = await api(hub, req, res, route, Object.fromEntries(url.searchParams), update, trayIpc)
     if (!res.headersSent) send(res, 200, { ok: true, data })
   }
 

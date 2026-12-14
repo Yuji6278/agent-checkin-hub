@@ -14,8 +14,21 @@
     "auth.configure",
     "auth.verify",
     "checkin.run",
+    "data.query",
     "health.check"
   ],
+  "externalData": {
+    "enabledByDefault": true,
+    "routes": [{
+      "id": "status",
+      "path": "/v1/workbuddy/status",
+      "description": "只读脱敏账号签到、积分、连签与到期摘要",
+      "refreshCooldownSeconds": 60,
+      "maxStaleSeconds": 900,
+      "rateLimitWindowSeconds": 5,
+      "rateLimitMaxRequests": 10
+    }]
+  },
   "schedule": {
     "timeZone": "Asia/Shanghai",
     "resetTime": "00:00",

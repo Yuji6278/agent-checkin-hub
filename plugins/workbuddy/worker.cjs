@@ -335,6 +335,33 @@ async function handle(req, deps = {}) {
   const client = (deps.resolveClient || resolveWorkBuddyExe)(mergedExe);
   const ccPath = (deps.resolveCcPath || resolveCcSwitchPath)(mergedCc);
   const scriptPath = (deps.resolveScript || resolveWorkerScriptPath)(mergedScript, client);
+  if (op === 'data.query') {
+    if (payload.routeId !== 'status') throw new Error('Unknown route');
+    const last = (deps.readLastResult || readLastLocalResult)(scriptPath);
+    const snapshot = mapAdapterOutputToEnvelope(req, last, null, deps);
+    const bound = payload.binding?.accountId;
+    const numeric = value => Number.isFinite(value) ? value : null;
+    const accounts = snapshot.accounts.filter(a => !bound || a.accountId === bound).map((a, i) => {
+      const target = a.targets[0];
+      const expiry = Date.parse(a.auth.expiresAt);
+      return {
+        label: `账号 ${i + 1}`,
+        checkinStatus: target.status,
+        todayCredit: numeric(target.details.todayCredit),
+        streakDays: numeric(target.details.streakDays),
+        totalCredits: numeric(target.details.totalCredits),
+        authStatus: a.auth.status,
+        expiresAt: Number.isFinite(expiry) ? new Date(expiry).toISOString() : null
+      };
+    });
+    return {
+      protocolVersion: 1, requestId: req.requestId, pluginId: req.pluginId, operation: op,
+      coverage: { complete: true, expectedAccounts: 0, reportedAccounts: 0, warning: null },
+      accounts: [],
+      details: { routeId: 'status', data: accounts.length ? { accounts, complete: snapshot.coverage.complete } : null }
+    };
+  }
+
   const ccMeta = (deps.readCcMeta || readCcSwitchMetadata)(ccPath);
 
   if (op === 'health.check') {

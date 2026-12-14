@@ -107,3 +107,22 @@ test('workbuddy: flags expiring <=7d, expired accounts, and keeps zero secrets i
   assert.equal(env.accounts[2].targets[0].status, 'auth_required')
   assert.equal(env.details.secretToStore, undefined)
 })
+
+
+test('workbuddy: status uses only last-result and whitelists anonymous typed fields', async () => {
+  const env = await wb.handle({ requestId: 'wb-data', pluginId: 'workbuddy', operation: 'data.query',
+    payload: { routeId: 'status' } }, {
+    nowMs: Date.parse('2026-12-14T00:00:00Z'),
+    resolveClient: () => null, resolveCcPath: () => null, resolveScript: () => null,
+    readCcMeta: () => assert.fail('backup read'), runAdapter: () => assert.fail('adapter started'),
+    readLastResult: () => ({ accounts: [{ uid: 'private', label: 'private', success: true, action: 'claimed',
+      keyExpiresAt: '2026-12-19T00:00:00Z', token: 'private',
+      status: { today_credit: 100, streak_days: 5, total_credits: 'private', activity_name: 'private' } }] })
+  })
+  assert.deepEqual(env.accounts, [])
+  assert.deepEqual(env.details, { routeId: 'status', data: { complete: true, accounts: [{
+    label: '账号 1', checkinStatus: 'claimed', todayCredit: 100, streakDays: 5, totalCredits: null,
+    authStatus: 'expiring', expiresAt: '2026-12-19T00:00:00.000Z'
+  }] } })
+  assert(!JSON.stringify(env).includes('private'))
+})

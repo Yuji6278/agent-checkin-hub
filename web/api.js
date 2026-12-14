@@ -1,6 +1,7 @@
 ﻿"use strict";
 
 const api = (() => {
+  const forceMock = document.body.dataset.forceMock === "1";
   const url = new URL(location.href);
   const bootToken = url.searchParams.get("boot");
   if (url.searchParams.has("boot")) {
@@ -11,6 +12,7 @@ const api = (() => {
   let csrfToken;
   let mock;
   async function request(path, method = "GET", payload) {
+    if (forceMock && !mock) preview("system");
     if (mock) return mock(path, method, payload);
     const headers = {};
     const zip = payload instanceof Blob;
@@ -44,7 +46,7 @@ const api = (() => {
   }
 
   async function connect(theme) {
-    if (url.protocol !== "http:" || url.hostname !== "127.0.0.1") return preview(theme);
+    if (forceMock || url.protocol !== "http:" || url.hostname !== "127.0.0.1") return preview(theme);
     try {
       const session = await request("/session/bootstrap", "POST", bootToken ? {bootToken} : {});
       if (!session?.csrfToken) throw new Error("请从托盘重新打开控制台");
@@ -56,5 +58,9 @@ const api = (() => {
     }
   }
 
-  return {connect, preview, request, get offline() { return Boolean(mock); }};
+  function pickPath({mode, accept, title, initialPath}) {
+    return request("/system/pick-path", "POST", {mode, accept, title, initialPath});
+  }
+
+  return {connect, preview, request, pickPath, forceMock, get offline() { return Boolean(mock); }};
 })();

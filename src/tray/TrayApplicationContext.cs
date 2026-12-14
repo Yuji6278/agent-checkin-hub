@@ -18,6 +18,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly Icon normal = DrawIcon(false), anomaly = DrawIcon(true);
     private readonly NotifyIcon tray = new NotifyIcon();
     private readonly ContextMenuStrip menu = new ContextMenuStrip();
+    private readonly Font menuFont = new Font("Microsoft YaHei UI", 10f);
+    private readonly ToolStripMenuItem status = new ToolStripMenuItem(Name + " · 启动中") { Enabled = false };
     private readonly Queue<CoreMessage> pending = new Queue<CoreMessage>();
     private RegisteredWaitHandle wakeHandler;
     private ToastForm current;
@@ -31,14 +33,25 @@ internal sealed class TrayApplicationContext : ApplicationContext
             message => Post(() => Receive(message)), () => Post(CoreStopped));
         wakeHandler = ThreadPool.RegisterWaitForSingleObject(wake,
             delegate { Post(() => Send("open_ui")); }, null, Timeout.Infinite, false);
+        menu.Font = menuFont;
+        menu.ShowImageMargin = false;
+        menu.Items.Add(status);
+        menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("打开管理控制台", null, delegate { Send("open_ui"); });
         menu.Items.Add("立即全部签到", null, delegate { Send("checkin_all"); });
-        menu.Items.Add("打开运行数据目录", null, delegate {
-            Launch(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
-                "explorer.exe"), "\"" + data + "\"") { UseShellExecute = false });
-        });
+        menu.Items.Add("打开运行数据目录", null, delegate { OpenDirectory(data); });
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("退出 Agent Checkin Hub", null, delegate { ExitThread(); });
+        var exit = menu.Items.Add("退出 Agent Checkin Hub", null, delegate { ExitThread(); });
+        int gap = Math.Max(4, menuFont.Height / 3);
+        menu.Padding = new Padding(1, gap, 1, gap);
+        foreach (ToolStripItem item in menu.Items)
+            if (item is ToolStripMenuItem) item.Padding = new Padding(gap * 2, gap, gap * 2, gap);
+        menu.Opening += delegate {
+            var colors = new TrayColors();
+            menu.BackColor = colors.ToolStripDropDownBackground;
+            menu.Renderer = new TrayRenderer(colors, exit);
+            TrayStyle.RoundWindow(menu.Handle);
+        };
         tray.ContextMenuStrip = menu;
         tray.MouseClick += delegate(object sender, MouseEventArgs e) {
             if (e.Button == MouseButtons.Left) Send("open_ui");
@@ -64,7 +77,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         stopped = true;
         tray.Icon = anomaly;
-        tray.Text = Name + " · 核心已退出";
+        status.Text = tray.Text = Name + " · 核心已退出";
         if (!reportedError) ShowError("核心意外退出，请重新启动 Agent Checkin Hub。");
     }
 
@@ -76,8 +89,12 @@ internal sealed class TrayApplicationContext : ApplicationContext
             case "state":
                 reportedError = false;
                 tray.Icon = message.hasAnomaly ? anomaly : normal;
+                status.Text = Name + (message.hasAnomaly ? " · 存在异常" : " · 运行正常");
                 string text = message.summaryText ?? Name;
                 tray.Text = text.Length <= 63 ? text : text.Substring(0, 62) + "…";
+                break;
+            case "open_dir":
+                OpenDirectory(message.path);
                 break;
             case "open_url":
                 OpenBrowser(message.url);
@@ -88,6 +105,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 break;
             case "error":
                 reportedError = true;
+                status.Text = tray.Text = Name + " · 核心异常";
                 tray.Icon = anomaly;
                 ShowError(message.message);
                 break;
@@ -98,6 +116,17 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         try { using (Process.Start(info)) { } }
         catch (Win32Exception) { ShowError("无法打开浏览器或资源管理器，请检查系统设置。"); }
+    }
+
+    private void OpenDirectory(string path)
+    {
+        if (!Directory.Exists(path))
+        {
+            ShowError("目录不存在或无法访问。");
+            return;
+        }
+        string fullPath = Path.GetFullPath(path);
+        Launch(new ProcessStartInfo("explorer.exe", "\"" + fullPath + "\"") { UseShellExecute = true });
     }
 
     private void OpenBrowser(string url)
@@ -153,6 +182,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             dispatcher.Dispose();
             tray.Dispose();
             menu.Dispose();
+            menuFont.Dispose();
             normal.Dispose();
             anomaly.Dispose();
             if (current != null) current.Dispose();
@@ -165,17 +195,25 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         using (var image = new Bitmap(64, 64))
         using (var g = Graphics.FromImage(image))
-        using (var fill = new LinearGradientBrush(new Rectangle(0, 0, 64, 64),
-            Color.FromArgb(28, 136, 233), Color.FromArgb(0, 181, 122), 70f))
-        using (var check = new Pen(Color.White, 7) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+        using (var fill = new LinearGradientBrush(new Point(8, 6), new Point(56, 58),
+            Color.FromArgb(91, 115, 245), Color.FromArgb(59, 79, 216)))
+        using (var tile = TrayStyle.Rounded(new Rectangle(4, 4, 56, 56), 15))
+        using (var layers = new Pen(Color.FromArgb(209, 197, 210, 255), 3.6f))
+        using (var check = new Pen(Color.White, 5.2f))
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.FillEllipse(fill, 2, 2, 60, 60);
-            g.DrawLines(check, new[] { new Point(16, 33), new Point(27, 44), new Point(47, 23) });
+            fill.WrapMode = WrapMode.TileFlipXY;
+            g.FillPath(fill, tile);
+            layers.StartCap = layers.EndCap = check.StartCap = check.EndCap = LineCap.Round;
+            layers.LineJoin = check.LineJoin = LineJoin.Round;
+            g.DrawLines(layers, new[] { new PointF(16, 26.5f), new PointF(32, 17), new PointF(43, 23.2f) });
+            g.DrawLines(layers, new[] { new PointF(16, 37.5f), new PointF(32, 47), new PointF(48, 37.5f) });
+            g.DrawLines(check, new[] { new PointF(20.5f, 31), new PointF(29.2f, 39.5f), new PointF(46, 21.5f) });
             if (warning)
             {
-                g.FillEllipse(Brushes.White, 35, 0, 29, 29);
-                g.FillEllipse(Brushes.Red, 38, 3, 23, 23);
+                g.FillEllipse(Brushes.White, 42, 0, 22, 22);
+                using (var red = new SolidBrush(Color.FromArgb(225, 47, 67)))
+                    g.FillEllipse(red, 45, 3, 16, 16);
             }
             IntPtr handle = image.GetHicon();
             try { return (Icon)Icon.FromHandle(handle).Clone(); }

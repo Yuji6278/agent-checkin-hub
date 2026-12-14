@@ -18,6 +18,7 @@ internal sealed class CoreMessage
     public string[] lines { get; set; }
     public string detailUrl { get; set; }
     public int durationSeconds { get; set; }
+    public string path = null; // Populated by JavaScriptSerializer.
     public string url { get; set; }
     public string message { get; set; }
 }

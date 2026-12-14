@@ -10,6 +10,7 @@ import { createInterface } from 'node:readline'
 import { crc32, deflateRawSync } from 'node:zlib'
 import { openDb, clock, record, register, logs } from '../src/core/db.mjs'
 import { Hub } from '../src/core/hub.mjs'
+import { pickPath } from '../src/core/picker.mjs'
 import { serveAdmin } from '../src/core/server.mjs'
 import { installPlugin } from '../src/core/importer.mjs'
 import { scheduler, batch } from '../src/core/scheduler.mjs'
@@ -73,7 +74,6 @@ test('SQLite business date, confirmed target accumulation and logs', () => {
     assert.equal(record(db, plugin, 4, 'boot', '2026-12-14', response, []).isAnomaly, true)
   } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }) }
 })
-
 
 test('CLI validate, offline matrix, directory install and list', t => {
   const root = temporary()
@@ -142,6 +142,15 @@ test('management session, account, checkin, data cache, rate limit and port roll
   assert.equal((await call(plugin, 'PATCH', {})).status, 403)
   headers['X-CSRF-Token'] = (await response.json()).data.csrfToken
   assert.equal((await call(plugin, 'PATCH', {}, { origin: 'http://wrong' })).status, 403)
+  const events = []
+  hub.emit = event => events.push(event)
+  assert.equal((await call('/system/pick-path', 'POST', { mode: 'invalid' })).status, 400)
+  assert.equal((await call('/system/open-dir', 'POST', { target: 'data' })).status, 200)
+  assert.deepEqual(events.pop(), { type: 'open_dir', path: path.resolve(hub.dataDir) })
+  const preview = await call('/system/preview-toast', 'POST', { level: 'error' })
+  assert.deepEqual((await preview.json()).data, { native: true })
+  assert.equal(events[0].type, 'toast')
+  assert.equal(events.pop().level, 'error')
   const enabled = await call(plugin, 'PATCH', { enabled: true })
   assert.equal(enabled.status, 200)
   assert.equal(enabled.headers.get('access-control-allow-origin'), null)
@@ -154,8 +163,11 @@ test('management session, account, checkin, data cache, rate limit and port roll
   assert.equal((await first.json()).data.result.checkinOk, true)
   const second = await call('/checkin/all', 'POST')
   assert.equal((await second.json()).data.results[0].accounts[0].targets[0].status, 'skipped_done_today')
+  assert.deepEqual(events.map(e => e.type), ['state', 'state'])
   assert.equal((await call('/stats?days=7')).status, 200)
   assert.equal((await call('/logs?pageSize=21')).status, 400)
+  assert.equal((await enabled.json()).data.externalData.enabled, true)
+  assert.equal((await call(plugin, 'PATCH', { externalData: { enabled: false } })).status, 200)
   assert.equal((await fetch(card)).status, 404)
   assert.equal((await call(plugin, 'PATCH', { externalData: { enabled: true } })).status, 200)
   const firstCard = await fetch(card)
@@ -237,4 +249,83 @@ test('tray IPC emits fresh URLs and exits on shutdown', { timeout: 10000 }, asyn
   assert.notEqual(opened.url, ready.adminUrl)
   child.stdin.write('{"type":"shutdown"}\n')
   assert.equal((await exit)[0], 0)
+})
+
+test('native picker filters, cancellation and timeout options', async () => {
+  const hub = { trayExe: 'tray.exe', shutdown: new AbortController() }
+  const selected = path.resolve('fixture.exe')
+  const result = await pickPath(hub, { mode: 'file', accept: '.exe,.js', title: '选择', initialPath: selected },
+    async (exe, args, options) => {
+      assert.equal(exe, hub.trayExe)
+      assert.equal(args[0], '--pick-file')
+      assert.match(args[args.indexOf('--filter') + 1], /[|][*]\.exe;[*]\.js[|]/)
+      assert.equal(args[args.indexOf('--initial') + 1], selected)
+      assert.equal(args[args.indexOf('--title') + 1], '选择')
+      assert.equal(options.timeout, 120000)
+      return { stdout: selected + '\r\n' }
+    })
+  assert.deepEqual(result, { path: selected, cancelled: false })
+  assert.deepEqual(await pickPath(hub, { mode: 'folder' }, async (_, args) => {
+    assert.equal(args[0], '--pick-folder')
+    return { stdout: '' }
+  }), { path: null, cancelled: true })
+})
+
+test('default SQLite summary is gated, cached, rate limited and never runs a worker', async t => {
+  const { hub, clean } = fixture()
+  t.after(clean)
+  const manifest = hub.plugins.get('example')
+  delete manifest.externalData
+  manifest.capabilities = manifest.capabilities.filter(c => c !== 'data.query')
+  hub.settings.adminPort = hub.settings.dataPort = 0
+  const service = await serveAdmin(hub)
+  t.after(() => service.close())
+  const route = '/v1/plugins/example/summary'
+  const url = 'http://127.0.0.1:' + hub.settings.dataPort + route
+  assert.equal((await fetch(url)).status, 404)
+  const p = hub.patch('example', { enabled: true })
+  assert.equal(p.externalData.routes[0].id, 'default-summary')
+  assert.equal(p.externalData.routes[0].path, route)
+  const run = t.mock.method(hub, 'execute', () => assert.fail('worker started'))
+  const response = await fetch(url)
+  assert.equal(response.headers.get('access-control-allow-origin'), '*')
+  const data = await response.json()
+  assert.deepEqual(data, { pluginId: 'example', businessDate: clock(p.schedule).businessDate,
+    authOk: null, checkinOk: null, lastRunAt: null })
+  const cache = hub.snapshots.get(route)
+  const attempted = cache.attempted
+  for (let i = 1; i < 10; i++) assert.deepEqual(await (await fetch(url)).json(), data)
+  assert.equal(cache.attempted, attempted)
+  assert.equal((await fetch(url)).status, 429)
+  assert.equal(run.mock.callCount(), 0)
+  hub.patch('example', { externalData: { enabled: false } })
+  register(hub.db, manifest)
+  assert.equal((await fetch(url)).status, 404)
+})
+
+test('WorkBuddy status over HTTP reads only a saved result and standalone previews stay in web', async t => {
+  const root = temporary()
+  const dir = path.join(root, 'plugins/workbuddy')
+  fs.cpSync(path.resolve('plugins/workbuddy'), dir, { recursive: true })
+  const hub = new Hub({ deployDir: root, dataDir: path.join(root, 'data') })
+  t.after(() => { hub.db.close(); fs.rmSync(root, { recursive: true, force: true }) })
+  hub.settings.adminPort = hub.settings.dataPort = 0
+  const service = await serveAdmin(hub)
+  t.after(() => service.close())
+  const script = path.join(root, 'fixture.cjs')
+  fs.writeFileSync(script, 'throw new Error()')
+  fs.writeFileSync(path.join(root, 'last-result.json'), JSON.stringify({ accounts: [
+    { uid: 'private', success: true, action: 'claimed', status: { today_credit: 30 } }
+  ] }))
+  hub.patch('workbuddy', { enabled: true, pluginConfig: { exePath: script, workerScriptPath: script } })
+  const response = await fetch('http://127.0.0.1:' + hub.settings.dataPort + '/v1/workbuddy/status')
+  assert.equal(response.status, 200)
+  assert.equal((await response.json()).accounts[0].todayCredit, 30)
+  assert.equal(logs(hub.db, {}).total, 0)
+  const origin = new URL(hub.adminUrl()).origin
+  const boot = await fetch(origin + '/api/v1/session/bootstrap', { method: 'POST', headers: { origin } })
+  const preview = await fetch(origin + '/api/v1/system/preview-toast', { method: 'POST',
+    headers: { origin, Cookie: boot.headers.get('set-cookie').split(';')[0],
+      'X-CSRF-Token': (await boot.json()).data.csrfToken }, body: JSON.stringify({ level: 'ok' }) })
+  assert.deepEqual((await preview.json()).data, { native: false })
 })
