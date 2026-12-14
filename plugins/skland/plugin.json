@@ -56,12 +56,47 @@
     ]
   },
   "externalData": {
-    "enabledByDefault": false,
+    "enabledByDefault": true,
     "routes": [
       {
+        "id": "arknights-card",
+        "gameKey": "arknights",
+        "gameName": "明日方舟",
+        "path": "/v1/arknights/card",
+        "description": "明日方舟只读脱敏展示卡片（博士信息 + 理智/日常/周常）",
+        "refreshCooldownSeconds": 300,
+        "maxStaleSeconds": 900,
+        "rateLimitWindowSeconds": 5,
+        "rateLimitMaxRequests": 10
+      },
+      {
         "id": "endfield-card",
+        "gameKey": "endfield",
+        "gameName": "终末地",
         "path": "/v1/endfield/card",
         "description": "终末地副屏壁纸只读脱敏展示卡片（角色信息 + 理智/日常/通行证）",
+        "refreshCooldownSeconds": 300,
+        "maxStaleSeconds": 900,
+        "rateLimitWindowSeconds": 5,
+        "rateLimitMaxRequests": 10
+      },
+      {
+        "id": "exastris-card",
+        "gameKey": "exastris",
+        "gameName": "来自星尘",
+        "path": "/v1/exastris/card",
+        "description": "来自星尘绑定角色只读摘要",
+        "refreshCooldownSeconds": 300,
+        "maxStaleSeconds": 900,
+        "rateLimitWindowSeconds": 5,
+        "rateLimitMaxRequests": 10
+      },
+      {
+        "id": "popucom-card",
+        "gameKey": "popucom",
+        "gameName": "泡姆泡姆",
+        "path": "/v1/popucom/card",
+        "description": "泡姆泡姆绑定角色只读摘要",
         "refreshCooldownSeconds": 300,
         "maxStaleSeconds": 900,
         "rateLimitWindowSeconds": 5,

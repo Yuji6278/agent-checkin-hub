@@ -23,6 +23,12 @@ function createPreview(theme) {
   }
   const sk = plugin("skland", "森空岛", "明日方舟 · 终末地", "paste", ["明日方舟","终末地"],
     [{id:"1", label:"林间来信", source:"官服", meta:{games:skGames()}}], "/v1/endfield/card");
+  sk.externalData.routes = [
+    {id:"arknights-card", gameKey:"arknights", gameName:"明日方舟", path:"/v1/arknights/card"},
+    {id:"endfield-card", gameKey:"endfield", gameName:"终末地", path:"/v1/endfield/card"},
+    {id:"exastris-card", gameKey:"exastris", gameName:"来自星尘", path:"/v1/exastris/card"},
+    {id:"popucom-card", gameKey:"popucom", gameName:"泡姆泡姆", path:"/v1/popucom/card"}
+  ];
   const wb = plugin("workbuddy", "WorkBuddy", "本机账号 · cc-switch 备份", "external_client", ["每日积分"],
     [{id:"2", label:"本机账号", source:"WorkBuddy"}, {id:"3", label:"备份账号", source:"cc-switch", expiresAt:day(5)}], "/v1/workbuddy/status");
   const bili = plugin("bilibili", "Bilibili", "直播签到 · OAuth 授权", "oauth", ["直播签到"],
@@ -71,7 +77,15 @@ function createPreview(theme) {
       account.iconUrl = p.iconUrl;
       account.subRoutes = p.externalData.routes.map(route=>{
         const path = route.path+"/"+account.code;
-        return {id:route.path.split("/").pop(),label:p.name,path,url:`http://127.0.0.1:${settings.dataPort}${path}`};
+        return {
+          id:route.id || route.path.split("/").pop(),
+          label:p.name,
+          gameKey:route.gameKey || null,
+          gameName:route.gameName || null,
+          iconUrl:route.gameKey ? `../plugins/skland/icons/${route.gameKey}.png` : null,
+          path,
+          url:`http://127.0.0.1:${settings.dataPort}${path}`
+        };
       });
     }
   }

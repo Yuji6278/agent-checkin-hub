@@ -68,6 +68,25 @@ function startMockSkland({ arknightsStatus = 200, endfieldStatus = 200, endfield
       }))
       return
     }
+    if (url.pathname === '/api/v1/game/player/info') {
+      res.end(JSON.stringify({
+        code: 0,
+        data: {
+          status: {
+            uid: url.searchParams.get('uid') || '10001',
+            name: '博士甲',
+            level: 120,
+            avatar: { url: 'https://example.com/doc.png' },
+            ap: { current: 112, max: 135 }
+          },
+          routine: {
+            daily: { current: 100, total: 100 },
+            weekly: { current: 500, total: 500 }
+          }
+        }
+      }))
+      return
+    }
     if (url.pathname === '/api/v1/game/endfield/card/detail') {
       const roleId = url.searchParams.get('roleId')
       res.end(JSON.stringify({
@@ -202,6 +221,16 @@ test('skland: data.query returns sanitized companion-api card with role binding 
     assert.deepEqual(card.stats.daily, { cur: 80, max: 100 })
     assert.deepEqual(card.stats.bp, { cur: 46, max: 60 })
     assert.equal('secretTokenShouldNotLeak' in card, false)
+    assert.ok(!calls.some(c => c.path.includes('attendance')))
+
+    const arkRes = await worker.handle({
+      protocolVersion: 1, requestId: 'r4b', pluginId: 'skland', operation: 'data.query',
+      accounts: [{ id: 'acc1', label: '官服号', secret }],
+      payload: { routeId: 'arknights-card' }
+    })
+    assert.equal(arkRes.details.data.game, 'arknights')
+    assert.equal(arkRes.details.data.user.name, '博士甲')
+    assert.deepEqual(arkRes.details.data.stats.ap, { cur: 112, max: 135 })
     assert.ok(!calls.some(c => c.path.includes('attendance')))
   })
 })

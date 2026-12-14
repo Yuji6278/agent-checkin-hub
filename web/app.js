@@ -165,7 +165,13 @@ function accountRoutes(p,a) {
   return `<form data-form="code">
     <label>短 ID<input name="code" required pattern="[a-z0-9]{1,32}" value="${esc(a.code)}" autocomplete="off" spellcheck="false"></label>
     <button disabled>保存</button><small class="red" role="status"></small>
-  </form>${(a.subRoutes || []).map(r=>`<div class="row endpoint"><code>${esc(r.url)}</code>${button("copyRoute","复制子路由","copy","blue")}</div>`).join("")}
+  </form>${(a.subRoutes || []).map(r=>{
+    const src = r.gameKey ? (api.offline ? `../plugins/skland/icons/${r.gameKey}.png` : r.iconUrl) : "";
+    const img = src && /^(?:\.\.\/plugins\/skland\/icons|\/api\/v1\/plugins\/skland\/assets)\/[a-z0-9_-]+\.png$/.test(src)
+      ? `<img src="${esc(src)}" alt="">` : "";
+    const tag = r.gameName ? `<span class="endpoint-tag">${img}${esc(r.gameName)}</span>` : "";
+    return `<div class="row endpoint">${tag}<code>${esc(r.url)}</code>${button("copyRoute","复制子路由","copy","blue")}</div>`;
+  }).join("")}
   ${p.externalData.enabled?"":"<small class='warn'>当前对外接口未开启</small>"}`;
 }
 function accountsPanel() {
@@ -573,7 +579,7 @@ async function click(el) {
     }
     case "uninstall":
       current = p;
-      return popup("卸载插件",`<p>确定卸载「${esc(p.name)}」？</p><label class="row" style="gap:8px;margin-top:8px;cursor:pointer;justify-content:flex-start"><input id="purgeData" type="checkbox" checked style="width:auto"><span>删除账号与配置</span></label><footer>${button("close","取消")}${button("confirmUninstall","确认卸载",null,"red")}</footer>`);
+      return popup("卸载插件",`<p>确定卸载「${esc(p.name)}」？</p><label class="check-row"><input id="purgeData" type="checkbox" checked><span>删除账号与配置</span></label><footer>${button("close","取消")}${button("confirmUninstall","确认卸载",null,"red")}</footer>`);
     case "confirmUninstall": {
       const purge = $("#purgeData")?.checked ? "?purgeData=1" : "";
       await request(base(current)+purge,"DELETE");

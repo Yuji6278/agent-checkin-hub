@@ -35,10 +35,14 @@ export function scheduler(hub, started = Date.now()) {
     if (running || now - started < hub.settings.bootDelayMinutes * 60000) return
     const due = hub.list().filter(p => {
       if (!p.enabled || hub.busy.has(p.id) || !p.capabilities.includes('checkin.run')) return false
-      if (boot) return true
+      const { time, businessDate } = clock(p.schedule, now)
+      if (boot) {
+        const passedToday = hub.db.prepare(`SELECT 1 FROM logs WHERE plugin_id=? AND business_date=?
+          AND auth_ok=1 AND checkin_ok=1 LIMIT 1`).get(p.id, businessDate)
+        return !passedToday
+      }
       const { autoTime, resetTime } = p.schedule
       if (!autoTime) return false
-      const { time, businessDate } = clock(p.schedule, now)
       const offset = value => (value < resetTime ? '1' : '0') + value
       if (offset(time) < offset(autoTime)) return false
       const last = hub.db.prepare(`SELECT run_at FROM logs WHERE plugin_id=? AND business_date=?

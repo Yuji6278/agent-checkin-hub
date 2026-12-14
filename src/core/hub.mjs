@@ -41,10 +41,25 @@ export class Hub {
     return { id, name, version, description, enabled: !!row.enabled, sortOrder: row.sort_order,
       iconUrl: icon ? '/api/v1/plugins/' + id + '/icon' : null, hasReadme: true,
       capabilities, runtime, authUi: authUi ?? { mode: 'none' }, schedule,
-      accounts: accounts(this.db, id).map(a => ({ ...a, subRoutes: routes.map(route => {
-        const path = route.path + '/' + a.code
-        return { id: route.id, label: route.description || route.id, path, url: 'http://127.0.0.1:' + this.settings.dataPort + path }
-      }) })), pluginConfig: JSON.parse(row.plugin_config_json),
+      accounts: accounts(this.db, id).map(a => {
+        const boundGames = Array.isArray(a.meta?.games) ? a.meta.games : []
+        const activeRoutes = boundGames.length && routes.some(r => r.gameKey)
+          ? routes.filter(r => !r.gameKey || boundGames.some(g => g.gameKey === r.gameKey))
+          : routes
+        return { ...a, subRoutes: activeRoutes.map(route => {
+          const path = route.path + '/' + a.code
+          const game = route.gameKey ? boundGames.find(g => g.gameKey === route.gameKey) : null
+          return {
+            id: route.id,
+            label: route.description || route.id,
+            gameKey: route.gameKey || null,
+            gameName: route.gameName || game?.gameName || null,
+            iconUrl: game?.iconUrl || (route.gameKey ? `/api/v1/plugins/${id}/assets/${route.gameKey}.png` : null),
+            path,
+            url: 'http://127.0.0.1:' + this.settings.dataPort + path
+          }
+        }) }
+      }), pluginConfig: JSON.parse(row.plugin_config_json),
       externalData: { routes, enabled: !!row.external_enabled, binding: JSON.parse(row.external_binding),
         cooldownSeconds: this.settings.dataCooldownSeconds, rateLimitSeconds: this.settings.globalRateLimitSeconds },
       todayStatus: { authOk: last ? !!last.auth_ok : null, checkinOk: last ? !!last.checkin_ok : null,

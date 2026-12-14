@@ -381,6 +381,73 @@ async function queryEndfieldCard(account, binding) {
   return card;
 }
 
+async function queryArknightsCard(account, binding) {
+  const { kind, value } = parseStoredSecret(account.secret);
+  const session = await authenticate(kind, value);
+  const roles = await fetchBindings(session);
+  const arkRoles = roles.filter((r) => r.game === 'arknights');
+  if (!arkRoles.length) {
+    throw new SklandError('当前森空岛账号下未找到明日方舟角色。', { code: 'NO_ARKNIGHTS_ROLE' });
+  }
+  const chosen = (binding?.roleId && arkRoles.find((r) => r.roleId === binding.roleId || r.targetId === binding.roleId))
+    || arkRoles[0];
+
+  const reqPath = '/api/v1/game/player/info';
+  const query = `uid=${encodeURIComponent(chosen.roleId)}`;
+  const headers = signHeaders(session.cred, session.key, reqPath, query, false);
+  const res = await requestJson(SKLAND_ORIGIN, `${reqPath}?${query}`, {
+    method: 'GET',
+    stage: '读取明日方舟卡片数据',
+    headers
+  });
+  if (res?.code !== 0 || !res.data?.status) {
+    throw classifyApiError('读取明日方舟卡片数据', res);
+  }
+  const st = res.data.status;
+  const ap = st.ap || {};
+  const routine = res.data.routine || {};
+  const stats = {};
+  const apPair = pickPair(ap.current, ap.max);
+  const dailyPair = pickPair(routine.daily?.current, routine.daily?.total);
+  const weeklyPair = pickPair(routine.weekly?.current, routine.weekly?.total);
+  if (apPair) stats.ap = apPair;
+  if (dailyPair) stats.daily = dailyPair;
+  if (weeklyPair) stats.weekly = weeklyPair;
+  const levelNum = Number(st.level);
+  return {
+    game: 'arknights',
+    user: {
+      name: String(st.name || chosen.label || '博士').trim() || '博士',
+      uid: String(st.uid || chosen.roleId || ''),
+      level: Number.isFinite(levelNum) ? levelNum : null,
+      channel: chosen.channel || '',
+      avatarUrl: safeAvatarUrl(st.avatar?.url || '')
+    },
+    stats
+  };
+}
+
+async function queryBoundGameCard(account, gameKey, binding) {
+  const { kind, value } = parseStoredSecret(account.secret);
+  const session = await authenticate(kind, value);
+  const roles = await fetchBindings(session);
+  const matched = roles.filter((r) => r.game === gameKey);
+  if (!matched.length) {
+    throw new SklandError(`当前森空岛账号下未找到${GAMES[gameKey] || gameKey}角色。`, { code: 'NO_GAME_ROLE' });
+  }
+  const chosen = (binding?.roleId && matched.find((r) => r.roleId === binding.roleId)) || matched[0];
+  return {
+    game: gameKey,
+    gameName: GAMES[gameKey] || gameKey,
+    bound: true,
+    user: {
+      name: chosen.label || GAMES[gameKey] || gameKey,
+      uid: String(chosen.roleId || ''),
+      channel: chosen.channel || ''
+    }
+  };
+}
+
 async function handle(req) {
   const op = req.operation;
   const accounts = Array.isArray(req.accounts) ? req.accounts : [];
@@ -457,14 +524,16 @@ async function handle(req) {
 
   if (op === 'data.query') {
     const routeId = req.payload?.routeId || 'endfield-card';
-    if (routeId !== 'endfield-card') {
-      throw new SklandError(`未知数据路由：${routeId}`, { code: 'UNKNOWN_ROUTE' });
-    }
     const account = accounts[0];
     if (!account) {
       throw new SklandError('尚未配置森空岛账号。', { authFailed: true, code: 'NO_ACCOUNT' });
     }
-    const data = await queryEndfieldCard(account, req.payload?.binding || null);
+    let data;
+    if (routeId === 'endfield-card') data = await queryEndfieldCard(account, req.payload?.binding || null);
+    else if (routeId === 'arknights-card') data = await queryArknightsCard(account, req.payload?.binding || null);
+    else if (routeId === 'exastris-card') data = await queryBoundGameCard(account, 'exastris', req.payload?.binding || null);
+    else if (routeId === 'popucom-card') data = await queryBoundGameCard(account, 'popucom', req.payload?.binding || null);
+    else throw new SklandError(`未知数据路由：${routeId}`, { code: 'UNKNOWN_ROUTE' });
     return {
       protocolVersion: 1,
       requestId: req.requestId,

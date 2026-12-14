@@ -42,10 +42,10 @@ internal sealed class TrayApplicationContext : ApplicationContext
         menu.Items.Add("打开运行数据目录", null, delegate { OpenDirectory(data); });
         menu.Items.Add(new ToolStripSeparator());
         var exit = menu.Items.Add("退出 Agent Checkin Hub", null, delegate { ExitThread(); });
-        int gap = Math.Max(4, menuFont.Height / 3);
-        menu.Padding = new Padding(1, gap, 1, gap);
+        int gap = Math.Max(5, menuFont.Height / 3);
+        menu.Padding = new Padding(6, gap + 2, 6, gap + 2);
         foreach (ToolStripItem item in menu.Items)
-            if (item is ToolStripMenuItem) item.Padding = new Padding(gap * 2, gap, gap * 2, gap);
+            if (item is ToolStripMenuItem) item.Padding = new Padding(12, gap, 16, gap);
         menu.Opening += delegate {
             var colors = new TrayColors();
             menu.BackColor = colors.ToolStripDropDownBackground;

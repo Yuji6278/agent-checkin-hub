@@ -101,6 +101,10 @@ dialog::backdrop { background:#0b172e61 }
 #drawer { margin:0 0 0 auto; max-height:none; height:100%; width:min(610px,100%); max-width:100%; background:var(--bg); border-radius:0 }
 dialog section,.tools { margin-top:20px }
 dialog label { display:block }
+dialog label.check-row { display:inline-flex; align-items:center; gap:8px; margin-top:14px; cursor:pointer; color:var(--ink) }
+dialog label.check-row input[type=checkbox] { flex:0 0 auto; width:16px; height:16px; margin:0; padding:0; accent-color:var(--accent) }
+.endpoint-tag { display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--muted); white-space:nowrap }
+.endpoint-tag img { width:18px; height:18px; border-radius:5px; object-fit:cover }
 dialog .row input { flex:1 }
 dialog .browse { display:flex; margin:0 }
 dialog .row:has(input) { margin-top:6px }

@@ -71,11 +71,11 @@ internal sealed class TrayRenderer : ToolStripProfessionalRenderer
     protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
     {
         if (!e.Item.Enabled || !e.Item.Selected) return;
-        int inset = Math.Max(2, e.Item.Height / 8);
-        var rect = new Rectangle(inset, 1, e.Item.Width - 2 * inset, e.Item.Height - 2);
+        int hInset = 4, vInset = 2;
+        var rect = new Rectangle(hInset, vInset, e.Item.Width - 2 * hInset, e.Item.Height - 2 * vInset);
         var previous = e.Graphics.SmoothingMode;
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        using (var path = TrayStyle.Rounded(rect, inset + 1))
+        using (var path = TrayStyle.Rounded(rect, 6))
         using (var brush = new SolidBrush(e.Item == exit ? colors.Danger : colors.MenuItemSelected))
             e.Graphics.FillPath(brush, path);
         e.Graphics.SmoothingMode = previous;
@@ -90,7 +90,7 @@ internal sealed class TrayRenderer : ToolStripProfessionalRenderer
 
     protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
     {
-        int y = e.Item.Height / 2, inset = e.Item.Font.Height;
+        int y = e.Item.Height / 2, inset = 12;
         using (var pen = new Pen(colors.MenuBorder))
             e.Graphics.DrawLine(pen, inset, y, e.Item.Width - inset, y);
     }
