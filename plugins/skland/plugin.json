@@ -4,7 +4,7 @@
   "name": "森空岛",
   "version": "1.0.0",
   "description": "《明日方舟》与《明日方舟：终末地》双端每日自动签到，并提供终末地副屏只读展示卡片数据。",
-  "icon": "icon.svg",
+  "icon": "icon.png",
   "runtime": {
     "type": "node",
     "entry": "worker.cjs"

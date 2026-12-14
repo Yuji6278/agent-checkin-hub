@@ -4,7 +4,7 @@
   "name": "WorkBuddy",
   "version": "1.0.0",
   "description": "WorkBuddy 多账号每日签到桥接插件（外部客户端只读模式：凭据仅在本地客户端内存中短暂使用，绝不提取或落盘）。",
-  "icon": "icon.svg",
+  "icon": "icon.png",
   "runtime": {
     "type": "node",
     "entry": "worker.cjs"
