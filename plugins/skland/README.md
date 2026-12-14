@@ -4,6 +4,8 @@
 
 ## 登录方式（引导粘贴型）
 
+默认自动识别：官方 JSON 的 `data.content` 和单行文本按 Token 处理，含 `cred` 的 JSON 按 Cred 处理。粘贴单行 Cred 时请手动选择 Cred。
+
 1. **鹰角通行证 Token（推荐）**：在已登录森空岛的浏览器打开 `https://web-api.skland.com/account/info/hg`，直接复制整段 JSON 或 `data.content` 粘贴即可自动裁切。
 2. **森空岛网页会话 Cred（备用）**：若官网要求设备验证，在 `https://www.skland.com/` 登录后打开 F12 → Application → Local Storage 复制 `SK_OAUTH_CRED_KEY`。
 
@@ -17,7 +19,8 @@
 
 ## 对外数据接口
 
-- 路由：`GET http://127.0.0.1:<dataPort>/v1/endfield/card`（默认关闭，需在管理网页开启并绑定展示角色）
+- 路由：`GET http://127.0.0.1:<dataPort>/v1/endfield/card`，使用已绑定账号或首个账号。
+- 专属路由：`/v1/endfield/card/<code>?role=<roleId>`，角色参数可省略。修改短 ID 后旧地址立即失效；刷新冷却及频控窗口使用主壳全局设置。
 - 返回符合 `endfield-si-badaling-terminal` 的 `companion-api.md` 只读白名单脱敏 JSON：
   ```json
   {
@@ -29,6 +32,8 @@
     }
   }
   ```
+
+配置、验证及签到成功读取绑定后，`account.meta.games` 列出游戏、角色、渠道和图标。来自星尘、泡姆泡姆仅展示，不新增签到目标。
 
 ## 自定义 `details` 字段
 

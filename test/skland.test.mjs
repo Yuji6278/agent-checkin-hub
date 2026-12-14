@@ -30,6 +30,8 @@ function startMockSkland({ arknightsStatus = 200, endfieldStatus = 200, endfield
         code: 0,
         data: {
           list: [
+            { appCode: 'exastris', bindingList: [{ uid: '20001', nickName: '星尘', channelName: '官服' }] },
+            { appCode: 'popucom', bindingList: [{ defaultRole: { roleId: '30001', nickname: '泡姆' } }] },
             {
               appCode: 'arknights',
               bindingList: [{ uid: '10001', channelMasterId: '1', channelName: '官服', nickName: '博士甲' }]
@@ -112,6 +114,9 @@ async function withMockServer(opts, fn) {
 
 test('skland: parseCredentialInput trims JSON data.content and URL-encoded cred', () => {
   const { parseCredentialInput } = require('../plugins/skland/worker.cjs')
+  assert.deepEqual(parseCredentialInput('plain', 'auto'), { kind: 'token', value: 'plain' })
+  assert.deepEqual(parseCredentialInput('{"cred":"demo"}', 'auto'), { kind: 'cred', value: 'demo' })
+  assert.deepEqual(parseCredentialInput('{"data":{"content":"demo"}}', 'auto'), { kind: 'token', value: 'demo' })
   assert.deepEqual(
     parseCredentialInput('{"code":0,"data":{"content":"abc123token"}}', 'token'),
     { kind: 'token', value: 'abc123token' }
@@ -125,10 +130,20 @@ test('skland: parseCredentialInput trims JSON data.content and URL-encoded cred'
 test('skland: auth.verify never triggers attendance and checkin handles skipAlreadyDoneTargets', async () => {
   await withMockServer({}, async (worker, calls) => {
     const secret = JSON.stringify({ kind: 'token', value: 'demo-token-12345678' })
+    const configured = await worker.handle({
+      operation: 'auth.configure', payload: { kind: 'auto', token: 'demo-token-12345678' }
+    })
+    const meta = configured.accounts[0].meta
+    assert.deepEqual(configured.details.meta, meta)
+    assert.deepEqual(meta.games.map(g => g.gameKey), ['exastris', 'popucom', 'arknights', 'endfield', 'endfield'])
+    assert.deepEqual(meta.games.map(g => g.roleId), ['20001', '30001', '10001', '90001', '90002'])
+    assert.deepEqual(meta.roles.map(r => r.roleId), ['90001', '90002'])
+    for (const game of meta.games) assert.equal(game.iconUrl, '/api/v1/plugins/skland/assets/' + game.gameKey + '.png')
     const verifyRes = await worker.handle({
       protocolVersion: 1, requestId: 'r1', pluginId: 'skland', operation: 'auth.verify',
       accounts: [{ id: 'acc1', label: '官服号', secret }]
     })
+    assert.deepEqual(verifyRes.accounts[0].meta, meta)
     assert.equal(verifyRes.accounts[0].auth.alive, true)
     assert.equal(verifyRes.accounts[0].targets.length, 0)
     assert.ok(!calls.some(c => c.path.includes('attendance')))
@@ -138,6 +153,8 @@ test('skland: auth.verify never triggers attendance and checkin handles skipAlre
       accounts: [{ id: 'acc1', label: '官服号', secret }],
       payload: { skipAlreadyDoneTargets: ['acc1:ark_10001_1'] }
     })
+    assert.deepEqual(runRes.accounts[0].meta, meta)
+    assert.equal(runRes.accounts[0].targets.length, 3)
     const ark = runRes.accounts[0].targets.find(t => t.targetId === 'ark_10001_1')
     const ef = runRes.accounts[0].targets.find(t => t.targetId === 'endfield_90001_1')
     assert.equal(ark.status, 'skipped_done_today')

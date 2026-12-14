@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { accounts, clock, covered, daily, defaults, openDb, record, register, saveAuth, transaction } from './db.mjs'
+import { accounts, clock, covered, daily, defaults, nextCode, openDb, record, register, saveAuth, transaction } from './db.mjs'
 import { check, dataRoot, deployRoot, object, safeName, scanPlugins, timePattern } from './plugins.mjs'
 import { createVault } from './vault.mjs'
 import { redact, runWorker } from './runner.mjs'
@@ -36,15 +36,17 @@ export class Hub {
       ORDER BY id DESC LIMIT 1`).get(id, clock(schedule).businessDate)
     const routes = externalData?.routes?.length ? externalData.routes : [{
       id: 'default-summary', path: `/v1/plugins/${id}/summary`, description: '本日签到与保活摘要（只读）',
-      refreshCooldownSeconds: 60, maxStaleSeconds: 900, rateLimitMaxRequests: 10
+      maxStaleSeconds: 900, rateLimitMaxRequests: 10
     }]
     return { id, name, version, description, enabled: !!row.enabled, sortOrder: row.sort_order,
       iconUrl: icon ? '/api/v1/plugins/' + id + '/icon' : null, hasReadme: true,
       capabilities, runtime, authUi: authUi ?? { mode: 'none' }, schedule,
-      accounts: accounts(this.db, id), pluginConfig: JSON.parse(row.plugin_config_json),
+      accounts: accounts(this.db, id).map(a => ({ ...a, subRoutes: routes.map(route => {
+        const path = route.path + '/' + a.code
+        return { id: route.id, label: route.description || route.id, path, url: 'http://127.0.0.1:' + this.settings.dataPort + path }
+      }) })), pluginConfig: JSON.parse(row.plugin_config_json),
       externalData: { routes, enabled: !!row.external_enabled, binding: JSON.parse(row.external_binding),
-        cooldownSeconds: row.cooldown_seconds ?? routes[0]?.refreshCooldownSeconds ?? 60,
-        rateLimitSeconds: row.rate_limit_seconds ?? routes[0]?.rateLimitWindowSeconds ?? this.settings.globalRateLimitSeconds },
+        cooldownSeconds: this.settings.dataCooldownSeconds, rateLimitSeconds: this.settings.globalRateLimitSeconds },
       todayStatus: { authOk: last ? !!last.auth_ok : null, checkinOk: last ? !!last.checkin_ok : null,
         lastRunAt: last?.run_at ?? null, lastLogId: last?.id ?? null,
         detailsSummary: last ? JSON.parse(last.details_json).summary ?? '' : '' } }
@@ -63,8 +65,7 @@ export class Hub {
     const p = this.plugin(id)
     const { enabled = p.enabled, schedule = {}, externalData = {}, pluginConfig = p.pluginConfig } = body
     const { resetTime = p.schedule.resetTime, autoTime = p.schedule.autoTime } = schedule ?? {}
-    const { enabled: external = p.externalData.enabled, binding = p.externalData.binding,
-      cooldownSeconds, rateLimitSeconds } = externalData ?? {}
+    const { enabled: external = p.externalData.enabled, binding = p.externalData.binding } = externalData ?? {}
     check(object(schedule) && object(externalData) && object(pluginConfig) &&
       JSON.stringify(redact(pluginConfig)) === JSON.stringify(pluginConfig))
     check(typeof enabled === 'boolean' && typeof external === 'boolean')
@@ -73,14 +74,9 @@ export class Hub {
     check(!external || !this.plugins.get(id).externalData?.routes?.length || p.capabilities.includes('data.query'))
     check(binding === null || object(binding) && Object.entries(binding).every(([k, v]) =>
       ['accountId', 'roleId', 'roleLabel'].includes(k) && (v === null || typeof v === 'string')))
-    for (const [value, min, max] of [[cooldownSeconds, 5, 3600], [rateLimitSeconds, 1, 300]]) {
-      check(value === undefined || Number.isInteger(value) && value >= min && value <= max)
-    }
     this.db.prepare(`UPDATE plugins SET enabled=?,reset_time=?,auto_time=?,external_enabled=?,
-      external_binding=?,cooldown_seconds=coalesce(?,cooldown_seconds),
-      rate_limit_seconds=coalesce(?,rate_limit_seconds),plugin_config_json=? WHERE id=?`)
-      .run(+enabled, resetTime, autoTime, +external, JSON.stringify(binding), cooldownSeconds ?? null,
-        rateLimitSeconds ?? null, JSON.stringify(pluginConfig), id)
+      external_binding=?,plugin_config_json=? WHERE id=?`)
+      .run(+enabled, resetTime, autoTime, +external, JSON.stringify(binding), JSON.stringify(pluginConfig), id)
     this.snapshots.clear()
     return this.plugin(id)
   }
@@ -125,7 +121,24 @@ export class Hub {
       'UPDATE plugins SET sort_order=? WHERE id=?')
     transaction(this.db, () => ids.forEach((id, i) => statement.run(i, id, ...pluginId ? [pluginId] : [])))
     this.snapshots.clear()
-    return pluginId ? accounts(this.db, pluginId) : this.list()
+    return pluginId ? this.plugin(pluginId).accounts : this.list()
+  }
+
+  patchAccount(id, accountId, input) {
+    this.available(id)
+    const items = this.plugin(id).accounts
+    const old = items.find(a => a.id === accountId)
+    check(old, '账号不存在', 404)
+    check(Object.keys(input).length && Object.keys(input).every(k => ['code', 'label'].includes(k)))
+    const { code = old.code, label = old.label } = input
+    check(typeof code === 'string' && /^[a-z0-9]{1,32}$/.test(code), '短 ID 仅允许 1 至 32 位小写字母或数字')
+    check(typeof label === 'string' && label.trim())
+    check(!items.some(a => a.id !== accountId && a.code === code), '短 ID 已被占用', 409, 'CODE_CONFLICT')
+    this.db.prepare('UPDATE accounts SET route_code=?,label=? WHERE plugin_id=? AND account_id=?')
+      .run(code, label.trim(), id, accountId)
+    this.snapshots.clear()
+    const accounts = this.plugin(id).accounts
+    return { account: accounts.find(a => a.id === accountId), accounts }
   }
 
   deleteAccount(id, accountId) {
@@ -138,11 +151,11 @@ export class Hub {
       this.patch(id, { externalData: { enabled: false, binding: null } })
     }
     this.snapshots.clear()
-    return accounts(this.db, id)
+    return this.plugin(id).accounts
   }
 
   async execute(p, operation, payload, selected, signal) {
-    check(p.enabled, '请先启用插件', 409, 'DISABLED')
+    check(p.enabled || operation === 'health.check', '请先启用插件', 409, 'DISABLED')
     this.available(p.id)
     this.busy.add(p.id)
     try {
@@ -176,17 +189,18 @@ export class Hub {
           const itemMeta = a.meta && object(a.meta) ? a.meta : (response.accounts.length === 1 ? meta : {})
           if (singleSecret) await this.vault.set(p.id, key, singleSecret)
           else if (old && response.accounts.length === 1) this.vault.delete(p.id, key)
-          this.db.prepare(`INSERT OR REPLACE INTO accounts VALUES(?,?,?,?,?,?,?,?,?,?)`)
+          this.db.prepare(`INSERT OR REPLACE INTO accounts VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
             .run(p.id, key, a.label, a.source ?? 'managed', old?.sortOrder ?? sortBase++,
-              singleMask ?? null, singleSecret ? key : null, a.auth.expiresAt ?? null, JSON.stringify(itemMeta), JSON.stringify(a.auth))
+              singleMask ?? null, singleSecret ? key : null, a.auth.expiresAt ?? null, JSON.stringify(itemMeta), JSON.stringify(a.auth),
+              old?.code ?? nextCode(this.db, p.id))
         }
         this.snapshots.clear()
-        const all = accounts(this.db, p.id)
+        const all = this.plugin(p.id).accounts
         return { account: all.find(item => item.id === firstKey), accounts: all }
       }
       if (operation === 'auth.verify') {
         for (const a of response.accounts) saveAuth(this.db, p.id, a)
-        return { accounts: accounts(this.db, p.id), authOk: covered(selected, response) && response.accounts.every(a => a.auth.alive) }
+        return { accounts: this.plugin(p.id).accounts, authOk: covered(selected, response) && response.accounts.every(a => a.auth.alive) }
       }
       return response
     } finally {

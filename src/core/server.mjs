@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto'
 import { pickPath } from './picker.mjs'
 import { batch } from './scheduler.mjs'
 import { check, object, safeFile } from './plugins.mjs'
-import { clock, defaults, logs, stats } from './db.mjs'
+import { clock, daily, defaults, logs, stats } from './db.mjs'
 import { maxBytes } from './importer.mjs'
 
 const host = '127.0.0.1'
@@ -112,6 +112,10 @@ async function api(hub, req, res, route, query, update, trayIpc) {
     case 'GET': return p
     case 'PATCH': return hub.patch(id, input)
     case 'DELETE': return hub.remove(id, query.purgeData === '1')
+    case 'GET/detect': {
+      const { details = {} } = await hub.execute(p, 'health.check', {}, [])
+      return { detectedPaths: details?.detectedPaths ?? {}, details: details ?? {} }
+    }
     case 'GET/icon':
       check(manifest.icon, '图标不存在', 404)
       return file(res, manifest.dir, manifest.icon, true)
@@ -129,25 +133,56 @@ async function api(hub, req, res, route, query, update, trayIpc) {
       return { batchId, result: results[0] }
     }
   }
+  const asset = /^\/assets\/([a-zA-Z0-9_.-]+\.(?:png|svg))$/.exec(suffix)
+  if (method === 'GET' && asset) return file(res, manifest.dir, 'icons/' + asset[1], true)
+  if (method === 'PATCH' && /^\/accounts\/[^/]+$/.test(suffix)) {
+    return hub.patchAccount(id, decodeURIComponent(suffix.slice(10)), input)
+  }
   if (method === 'DELETE' && /^\/accounts\/[^/]+$/.test(suffix)) {
     return hub.deleteAccount(id, decodeURIComponent(suffix.slice(10)))
   }
   check(false, '接口不存在', 404)
 }
 
-async function snapshot(hub, req, pathname) {
+async function snapshot(hub, req, { pathname, search, searchParams }) {
   check(req.method === 'GET', '仅允许 GET', 405)
-  const matches = hub.list().filter(p => p.enabled && p.externalData.enabled)
-    .flatMap(p => p.externalData.routes.filter(r => r.path === pathname).map(route => ({ p, route })))
+  const matches = []
+  for (const p of hub.list()) {
+    if (!p.enabled || !p.externalData.enabled) continue
+    for (const route of p.externalData.routes) {
+      if (pathname === route.path) matches.push({ p, route })
+      else if (pathname.startsWith(route.path + '/')) {
+        const code = pathname.slice(route.path.length + 1)
+        const account = p.accounts.find(a => a.code === code)
+        if (account) matches.push({ p, route, account })
+      }
+    }
+  }
   check(matches.length === 1, '路由未启用或冲突', 404)
-  const [{ p, route }] = matches
-  const row = hub.db.prepare('SELECT cooldown_seconds,rate_limit_seconds FROM plugins WHERE id=?').get(p.id)
-  const windowMs = (row.rate_limit_seconds ?? route.rateLimitWindowSeconds ?? hub.settings.globalRateLimitSeconds) * 1000
-  const cooldown = (row.cooldown_seconds ?? route.refreshCooldownSeconds ?? 60) * 1000
+  const [{ p, route, account }] = matches
+  const saved = p.externalData.binding
+  const selected = account ?? (saved?.accountId ? p.accounts.find(a => a.id === saved.accountId) : p.accounts[0])
+  check(!saved?.accountId || selected, '绑定账号不可用', 503)
+  const binding = selected ? { ...(!saved?.accountId || saved.accountId === selected.id ? saved : {}), accountId: selected.id } : saved
+  if (search) {
+    const role = searchParams.get('role')
+    check(binding && role && /^\?role=[a-zA-Z0-9_-]{1,128}$/.test(search), '角色参数无效')
+    check(!Array.isArray(selected?.meta?.roles) || selected.meta.roles.some(r => r.roleId === role), '角色不存在', 404)
+    binding.roleId = role
+    binding.roleLabel = null
+  }
+  const key = pathname + search
+  const windowMs = hub.settings.globalRateLimitSeconds * 1000
+  const cooldown = hub.settings.dataCooldownSeconds * 1000
   const stale = (route.maxStaleSeconds ?? 900) * 1000
   const now = Date.now()
-  const cache = hub.snapshots.get(pathname) ?? { requests: [], attempted: 0, fetched: 0 }
-  hub.snapshots.set(pathname, cache)
+  const cache = hub.snapshots.get(key) ?? { requests: [], attempted: 0, fetched: 0 }
+  if (!hub.snapshots.has(key) && hub.snapshots.size >= 512) {
+    const oldest = hub.snapshots.keys().next().value
+    check(!hub.snapshots.get(oldest).pending, '请求过于频繁', 429, 'RATE_LIMITED')
+    hub.snapshots.delete(oldest)
+  }
+  hub.snapshots.set(key, cache)
   cache.requests = cache.requests.filter(t => now - t < windowMs)
   check(cache.requests.length < (route.rateLimitMaxRequests ?? 10), '请求过于频繁', 429, 'RATE_LIMITED')
   cache.requests.push(now)
@@ -156,12 +191,14 @@ async function snapshot(hub, req, pathname) {
     if (!hub.plugins.get(p.id).externalData?.routes?.length) {
       const { authOk, checkinOk, lastRunAt } = p.todayStatus
       cache.data = { pluginId: p.id, businessDate: clock(p.schedule).businessDate, authOk, checkinOk, lastRunAt }
+      if (selected) {
+        const targets = daily(hub.db, p.id, cache.data.businessDate).filter(t => t.account_id === selected.id)
+        cache.data.authOk = selected.auth.alive
+        cache.data.checkinOk = targets.length ? targets.every(t => t.done) : null
+      }
       cache.fetched = now
     } else {
-      const { binding } = p.externalData
-      const selected = binding?.accountId ? p.accounts.filter(a => a.id === binding.accountId) : p.accounts.slice(0, 1)
-      check(!binding?.accountId || selected.length, '绑定账号不可用', 503)
-      cache.pending = hub.execute(p, 'data.query', { routeId: route.id, binding }, selected)
+      cache.pending = hub.execute(p, 'data.query', { routeId: route.id, binding }, selected ? [selected] : [])
         .then(({ details }) => {
           if (details?.routeId === route.id && object(details.data)) {
             cache.data = details.data
@@ -171,7 +208,7 @@ async function snapshot(hub, req, pathname) {
     }
   }
   await cache.pending
-  check(cache.data && Date.now() - cache.fetched <= stale && hub.snapshots.get(pathname) === cache,
+  check(cache.data && Date.now() - cache.fetched <= stale && hub.snapshots.get(key) === cache,
     '快照暂不可用', 503, 'UNAVAILABLE')
   return cache.data
 }
@@ -230,7 +267,7 @@ export async function serveAdmin(hub, { trayIpc = false } = {}) {
       try {
         check(servers.get(field) === server, '端口切换中', 503)
         const url = new URL(req.url, 'http://' + host + ':' + hub.settings[field])
-        if (external) send(res, 200, await snapshot(hub, req, url.pathname))
+        if (external) send(res, 200, await snapshot(hub, req, url))
         else await admin(req, res, url)
       } catch (error) {
         if (res.headersSent) return res.destroy()
@@ -254,7 +291,7 @@ export async function serveAdmin(hub, { trayIpc = false } = {}) {
     check(!changing, '端口切换中', 409, 'BUSY')
     const next = { ...hub.settings, ...input }
     const limits = { adminPort: [1, 65535], dataPort: [1, 65535], bootDelayMinutes: [0, 1440],
-      globalRateLimitSeconds: [1, 300], requestTimeoutSeconds: [1, 600], batchTimeoutSeconds: [1, 3600] }
+      dataCooldownSeconds: [5, 3600], globalRateLimitSeconds: [1, 300], requestTimeoutSeconds: [1, 600], batchTimeoutSeconds: [1, 3600] }
     for (const [key, value] of Object.entries(input)) {
       if (key === 'theme') check(['system', 'light', 'dark'].includes(value))
       else check(Object.hasOwn(limits, key) && Number.isInteger(value) &&

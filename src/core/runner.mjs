@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { check, safeFile, validEnvelope } from './plugins.mjs'
+import { check, object, safeFile, validEnvelope } from './plugins.mjs'
 
 function command(plugin, deployDir, config) {
   const entry = safeFile(plugin.dir, plugin.runtime.entry)
@@ -96,6 +96,7 @@ export async function runWorker(plugin, operation, options) {
     coverage: { ...result.coverage, warning: redact(result.coverage.warning, secrets) },
     accounts: result.accounts.map(a => ({
       accountId: a.accountId, label: redact(a.label, secrets), source: a.source,
+      ...(object(a.meta) ? { meta: redact(a.meta, secrets) } : {}),
       auth: { ...redact(a.auth, secrets), alive: a.auth.alive, status: a.auth.status },
       targets: a.targets.map(t => ({ ...redact(t, secrets), targetId: t.targetId, status: t.status }))
     })) }

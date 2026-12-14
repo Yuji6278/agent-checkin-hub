@@ -120,13 +120,18 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private void OpenDirectory(string path)
     {
-        if (!Directory.Exists(path))
-        {
-            ShowError("目录不存在或无法访问。");
-            return;
-        }
-        string fullPath = Path.GetFullPath(path);
-        Launch(new ProcessStartInfo("explorer.exe", "\"" + fullPath + "\"") { UseShellExecute = true });
+        // Shell automation and even Directory.Exists can block on a network path.
+        var worker = new Thread(() => {
+            try
+            {
+                if (!Directory.Exists(path))
+                    Post(() => ShowError("目录不存在或无法访问。"));
+                else ExplorerWindow.Open(Path.GetFullPath(path));
+            }
+            catch (Exception) { Post(() => ShowError("无法打开资源管理器，请检查系统设置。")); }
+        }) { IsBackground = true };
+        worker.SetApartmentState(ApartmentState.STA);
+        worker.Start();
     }
 
     private void OpenBrowser(string url)

@@ -15,7 +15,7 @@ body.dark {
 .wrap { width:min(1220px,92%); margin:auto }
 main.wrap { padding:32px 0 52px }
 header { background:var(--card); border-bottom:1px solid var(--line) }
-.bar,.brand,nav,.row,.heading,.actions,label,.top,.badges,.config,.route,.legend,footer,h3 {
+.bar,.brand,nav,.row,.heading,.actions,label,.top,.badges,.config,.legend,footer,h3 {
   display:flex; align-items:center; gap:10px; flex-wrap:wrap;
 }
 .bar { min-height:70px; gap:6%; }
@@ -46,7 +46,7 @@ h1 { font-size:26px; letter-spacing:-.6px }
 h2 { font-size:20px }
 h3 { font-size:17px }
 .heading { gap:16px }
-.heading span,small,.legend,.config,.route,dialog p,dialog ol,.tools { color:var(--muted) }
+.heading span,small,.legend,.config,dialog p,dialog ol,.tools { color:var(--muted) }
 .heading span,small,.hint,.legend { font-size:13px }
 small { display:block; margin-top:4px }
 .metrics,.charts,.details { display:grid; gap:18px; margin-top:20px }
@@ -77,12 +77,11 @@ em { font-style:normal; font-size:23px; color:var(--muted); font-weight:500 }
 .switch[aria-checked=true] { background:#485fe0; justify-content:end }
 .switch:hover:not(:disabled) { background:#7887a2 }
 .switch[aria-checked=true]:hover:not(:disabled) { background:#344bc5 }
-.config,.route { background:var(--soft); border-top:1px solid var(--line); padding:10px 24px 10px 57px; gap:24px; font-size:13px }
-.config input { color:var(--ink); padding:3px 7px; border-radius:6px }
-.gateway { gap:2px; border-left:1px solid var(--line); padding-left:22px }
+.config { background:var(--soft); border-top:1px solid var(--line); padding:10px 24px 10px 57px; gap:24px; font-size:13px }
+.gateway small { margin:0; font-size:12px }
+.gateway { gap:10px; color:var(--ink); flex-wrap:nowrap; border-left:1px solid var(--line); padding-left:22px }
 .gateway .switch { width:32px; height:18px }
 .gateway .switch:before { width:12px; height:12px }
-.route { padding-block:15px }
 code { overflow-wrap:anywhere; color:var(--ink); font:14px Consolas,monospace }
 .charts { grid-template-columns:2fr 3fr; margin-bottom:20px }
 .charts section,.archive,.settings,dialog section { padding:22px }
@@ -96,10 +95,10 @@ code { overflow-wrap:anywhere; color:var(--ink); font:14px Consolas,monospace }
 .details p,.settings p,.settings label,dialog p,dialog label,#oauth { margin-top:12px }
 .settings { margin-top:18px }
 .settings input { width:94px }
-.settings label { display:grid; grid-template-columns:120px 94px 1fr }
+.settings label { display:grid; grid-template-columns:180px 94px 1fr }
 dialog { background:var(--card); color:var(--ink); border:none; border-radius:16px; padding:26px; width:min(500px,96%); box-shadow:0 20px 60px #09163229 }
 dialog::backdrop { background:#0b172e61 }
-#drawer { margin:0 0 0 auto; max-height:none; height:100%; width:min(535px,100%); max-width:100%; background:var(--bg); border-radius:0 }
+#drawer { margin:0 0 0 auto; max-height:none; height:100%; width:min(610px,100%); max-width:100%; background:var(--bg); border-radius:0 }
 dialog section,.tools { margin-top:20px }
 dialog label { display:block }
 dialog .row input { flex:1 }
@@ -118,12 +117,12 @@ aside { position:fixed; left:18px; bottom:18px; width:min(360px,90%) }
   .identity { width:25% }
   .top,.bar { gap:10px }
   .top .actions button { padding:6px 9px }
-  .config,.route { gap:14px; padding-left:51px }
+  .config { gap:14px; padding-left:51px }
 }
 @media(max-width:1020px) {
   .identity { flex:1 }
   .top>.actions { order:4; width:100%; padding-left:45px }
-  .config,.route { padding:12px 20px }
+  .config { padding:12px 20px }
   .hint { margin-left:0 }
   .metrics section { padding:16px }
   .ring { width:60px }
@@ -175,9 +174,8 @@ select option { color:var(--ink); background:var(--card) }
 .config .plain { color:var(--ink) }
 .config .red { color:var(--red) }
 .config .icon-pencil { color:var(--accent); width:15px }
-.route input[type=number],[name=days] { width:86px }
-.route label { min-width:0 }
-.route input,.route select,.archive select { max-width:210px }
+[name=days] { width:86px }
+.archive select { max-width:210px }
 .settings .row { margin-top:16px }
 .settings .row label,.settings .row small { margin:0 }
 .folder { justify-content:space-between; border-top:1px solid var(--line); padding-top:15px }
@@ -205,19 +203,30 @@ body[aria-busy] { cursor:progress }
 :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
 @media(max-width:560px) {
   .local { gap:6px; margin:0 }
-  .settings label { grid-template-columns:102px 94px 1fr }
+  .settings label { grid-template-columns:minmax(0,180px) 94px auto }
   .config { gap:6px }
   .segment button { padding:6px }
   .logo { height:33px }
 }
 
-.endpoint { padding:0 24px 12px 63px; background:var(--soft); gap:8px }
-.endpoint code { min-width:0; user-select:all }
+#modal form>select { width:100%; margin-top:6px }
+#drawer .logo { width:36px; height:36px; border-radius:10px }
+.games { display:grid; grid-template-columns:repeat(auto-fit,minmax(175px,1fr)); gap:10px; margin-top:14px }
+.games img { width:34px; height:34px; border-radius:8px }
+.games small { margin:0 }
+.account-routes { background:var(--soft); border-radius:10px; margin-top:14px; padding:12px }
+[data-form=code] { display:flex; align-items:center; flex-wrap:wrap; gap:8px }
+[data-form=code] label { display:flex; margin:0; font-size:13px; flex:1; flex-wrap:nowrap }
+[data-form=code] input { margin:0; padding:5px 8px; max-width:310px; font:14px Consolas,monospace }
+[data-form=code] input:invalid { border-color:var(--red) }
+[data-form=code] button { padding:4px 10px; font-size:13px }
+[data-form=code] small:not(:empty) { width:100% }
+.endpoint { margin-top:10px; gap:8px; justify-content:space-between }
+.endpoint code { flex:1 1 275px; min-width:0; user-select:all }
 .endpoint button { font-size:13px; padding:3px 8px }
 #modal:has(.path-picker) { width:min(740px,96%) }
 .path-picker { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin-top:6px }
 .path-picker input { flex:1 1 240px; margin:0 }
 @media(max-width:800px) {
-  .endpoint { padding-inline:18px }
   .path-picker input { flex-basis:100% }
 }

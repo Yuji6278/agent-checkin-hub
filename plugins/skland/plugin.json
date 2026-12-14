@@ -45,9 +45,10 @@
         "type": "select",
         "label": "凭据类型",
         "required": true,
-        "defaultValue": "token",
+        "defaultValue": "auto",
         "options": [
-          { "value": "token", "label": "鹰角通行证 Token（推荐，支持整段 JSON）" },
+          { "value": "auto", "label": "自动识别 / 官方凭证页 JSON（推荐）" },
+          { "value": "token", "label": "鹰角通行证 Token" },
           { "value": "cred", "label": "森空岛网页会话 Cred（SK_OAUTH_CRED_KEY）" }
         ]
       },

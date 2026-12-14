@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { check } from './plugins.mjs'
 
 export const defaults = {
-  adminPort: 37211, dataPort: 37212, bootDelayMinutes: 2, globalRateLimitSeconds: 5,
+  adminPort: 37211, dataPort: 37212, bootDelayMinutes: 2, dataCooldownSeconds: 60, globalRateLimitSeconds: 5,
   requestTimeoutSeconds: 90, batchTimeoutSeconds: 300, theme: 'system'
 }
 
@@ -21,7 +21,7 @@ export function openDb(dataDir) {
       rate_limit_seconds INTEGER,plugin_config_json TEXT DEFAULT '{}');
     CREATE TABLE IF NOT EXISTS accounts(
       plugin_id TEXT,account_id TEXT,label TEXT,source TEXT,sort_order INTEGER,masked_secret TEXT,
-      secret_ref TEXT,expires_at TEXT,meta_json TEXT,auth_json TEXT,PRIMARY KEY(plugin_id,account_id));
+      secret_ref TEXT,expires_at TEXT,meta_json TEXT,auth_json TEXT,route_code TEXT,PRIMARY KEY(plugin_id,account_id));
     CREATE TABLE IF NOT EXISTS batches(id INTEGER PRIMARY KEY,run_at TEXT,trigger TEXT,summary_json TEXT);
     CREATE TABLE IF NOT EXISTS logs(
       id INTEGER PRIMARY KEY,batch_id INTEGER,plugin_id TEXT,plugin_name TEXT,business_date TEXT,
@@ -32,7 +32,25 @@ export function openDb(dataDir) {
       plugin_id TEXT,account_id TEXT,target_id TEXT,business_date TEXT,status TEXT,done INTEGER,
       PRIMARY KEY(plugin_id,account_id,target_id,business_date));
   `)
+  transaction(db, () => {
+    if (!db.prepare('PRAGMA table_info(accounts)').all().some(c => c.name === 'route_code')) {
+      db.exec('ALTER TABLE accounts ADD COLUMN route_code TEXT')
+    }
+    const missing = db.prepare(`SELECT plugin_id,account_id FROM accounts WHERE route_code IS NULL OR route_code=''
+      ORDER BY plugin_id,sort_order,account_id`).all()
+    const assign = db.prepare('UPDATE accounts SET route_code=? WHERE plugin_id=? AND account_id=?')
+    for (const a of missing) assign.run(nextCode(db, a.plugin_id), a.plugin_id, a.account_id)
+    db.exec('CREATE UNIQUE INDEX IF NOT EXISTS account_codes ON accounts(plugin_id,route_code)')
+  })
   return db
+}
+
+export function nextCode(db, id) {
+  const prefix = id === 'workbuddy' ? 'wb' : id.replace(/[^a-z0-9]/g, '').slice(0, 2)
+  const used = new Set(db.prepare('SELECT route_code FROM accounts WHERE plugin_id=?').all(id).map(a => a.route_code))
+  let n = 1
+  while (used.has(prefix + n)) n++
+  return prefix + n
 }
 
 export function transaction(db, fn) {
@@ -71,7 +89,7 @@ function shift(date, days) {
 
 export function accounts(db, id) {
   return db.prepare('SELECT * FROM accounts WHERE plugin_id=? ORDER BY sort_order').all(id).map(a => ({
-    id: a.account_id, accountId: a.account_id, label: a.label, source: a.source,
+    id: a.account_id, code: a.route_code, accountId: a.account_id, label: a.label, source: a.source,
     maskedSecret: a.masked_secret, sortOrder: a.sort_order, expiresAt: a.expires_at,
     meta: JSON.parse(a.meta_json), auth: JSON.parse(a.auth_json)
   }))
@@ -79,13 +97,14 @@ export function accounts(db, id) {
 
 export function saveAuth(db, id, account) {
   const existing = db.prepare('SELECT 1 FROM accounts WHERE plugin_id=? AND account_id=?').get(id, account.accountId)
+  const meta = account.meta == null ? null : JSON.stringify(account.meta)
   if (existing) {
-    db.prepare('UPDATE accounts SET label=?,auth_json=?,expires_at=? WHERE plugin_id=? AND account_id=?')
-      .run(account.label, JSON.stringify(account.auth), account.auth.expiresAt ?? null, id, account.accountId)
+    db.prepare('UPDATE accounts SET label=?,auth_json=?,expires_at=?,meta_json=coalesce(?,meta_json) WHERE plugin_id=? AND account_id=?')
+      .run(account.label, JSON.stringify(account.auth), account.auth.expiresAt ?? null, meta, id, account.accountId)
   } else {
-    db.prepare(`INSERT INTO accounts VALUES(?,?,?,?,(SELECT coalesce(max(sort_order),-1)+1 FROM accounts WHERE plugin_id=?),NULL,NULL,?,'{}',?)`)
+    db.prepare(`INSERT INTO accounts VALUES(?,?,?,?,(SELECT coalesce(max(sort_order),-1)+1 FROM accounts WHERE plugin_id=?),NULL,NULL,?,?,?,?)`)
       .run(id, account.accountId, account.label, account.source ?? 'external', id,
-        account.auth.expiresAt ?? null, JSON.stringify(account.auth))
+        account.auth.expiresAt ?? null, meta ?? '{}', JSON.stringify(account.auth), nextCode(db, id))
   }
 }
 

@@ -4,7 +4,8 @@ const { createHash, createHmac } = require('node:crypto');
 
 const SKLAND_ORIGIN = process.env.SKLAND_API_BASE || 'https://zonai.skland.com';
 const HG_ORIGIN = process.env.HYPERGRYPH_API_BASE || 'https://as.hypergryph.com';
-const GAMES = { arknights: '明日方舟', endfield: '终末地' };
+const CHECKIN_GAMES = { arknights: '明日方舟', endfield: '终末地' };
+const GAMES = { ...CHECKIN_GAMES, exastris: '来自星尘', popucom: '泡姆泡姆' };
 const DUPLICATE_RE = /已签到|已经签到|已经签过|请勿重复签到|不可重复签到|不能重复签到/;
 
 class SklandError extends Error {
@@ -29,12 +30,12 @@ function signHeaders(cred, key, reqPath, body = '', endfield = false) {
   return { ...fields, cred, sign };
 }
 
-function parseCredentialInput(rawInput, preferredKind = 'token') {
+function parseCredentialInput(rawInput, preferredKind = 'auto') {
   let kind = preferredKind === 'cred' ? 'cred' : 'token';
   let value = String(rawInput ?? '').trim();
   if (!value) throw new SklandError('凭据内容不能为空。', { code: 'INVALID_INPUT' });
 
-  if (value.length <= 4096 && kind === 'cred') {
+  if (value.length <= 4096 && (kind === 'cred' || preferredKind === 'auto' && /^%7b/i.test(value))) {
     try {
       value = decodeURIComponent(value);
     } catch {
@@ -194,12 +195,13 @@ function extractRoles(bindingList) {
             game,
             gameName: GAMES[game],
             targetId,
+            roleId: String(uid),
             channel,
             label: String(binding.nickName || '博士'),
             payload: { uid: String(uid), gameId: String(server) }
           });
         }
-      } else {
+      } else if (game === 'endfield') {
         const list = Array.isArray(binding.roles) && binding.roles.length
           ? binding.roles
           : binding.defaultRole ? [binding.defaultRole] : [];
@@ -220,10 +222,32 @@ function extractRoles(bindingList) {
             label: String(row.nickname || binding.nickName || '管理员')
           });
         }
+      } else {
+        const list = Array.isArray(binding.roles) && binding.roles.length ? binding.roles : [binding.defaultRole ?? binding];
+        for (const row of list) {
+          const id = row?.roleId ?? row?.uid ?? binding.uid;
+          if (id == null || id === '') continue;
+          const roleId = String(id);
+          roles.set([game, roleId, row?.serverId ?? channel].join('_'), {
+            game, gameName: GAMES[game], roleId, channel,
+            label: String(row?.nickname || row?.nickName || binding.nickName || GAMES[game])
+          });
+        }
       }
     }
   }
   return [...roles.values()];
+}
+
+function roleMeta(kind, roles) {
+  return {
+    kind,
+    roles: roles.filter(r => r.game === 'endfield')
+      .map(r => ({ roleId: r.roleId, label: r.label + (r.channel ? ' · ' + r.channel : '') })),
+    games: roles.map(({ game: gameKey, gameName, roleId, label, channel }) => ({
+      gameKey, gameName, roleId, label, channel, iconUrl: '/api/v1/plugins/skland/assets/' + gameKey + '.png'
+    }))
+  };
 }
 
 async function fetchBindings(session) {
@@ -304,8 +328,10 @@ async function queryEndfieldCard(account, binding) {
   if (!endfieldRoles.length) {
     throw new SklandError('当前森空岛账号下未找到终末地角色。', { code: 'NO_ENDFIELD_ROLE' });
   }
-  const chosen = (binding?.roleId && endfieldRoles.find((r) => r.roleId === binding.roleId || r.targetId === binding.roleId))
-    || endfieldRoles[0];
+  const chosen = binding?.roleId
+    ? endfieldRoles.find((r) => r.roleId === binding.roleId || r.targetId === binding.roleId)
+    : endfieldRoles[0];
+  if (!chosen) throw new SklandError('未找到指定的终末地角色。', { code: 'NO_ENDFIELD_ROLE' });
 
   const reqPath = '/api/v1/game/endfield/card/detail';
   const query = `roleId=${encodeURIComponent(chosen.roleId)}&serverId=${encodeURIComponent(chosen.serverId)}`;
@@ -391,9 +417,7 @@ async function handle(req) {
       const session = await authenticate(kind, value);
       roles = await fetchBindings(session);
     }
-    const endfieldRoles = roles
-      .filter((r) => r.game === 'endfield')
-      .map((r) => ({ roleId: r.roleId, label: `${r.label}${r.channel ? ' · ' + r.channel : ''}` }));
+    const meta = roleMeta(kind, roles);
     const accountId = String(req.payload?.accountId || `skland-${Date.now().toString(36)}`);
     return {
       protocolVersion: 1,
@@ -405,6 +429,7 @@ async function handle(req) {
         {
           accountId,
           label: alias,
+          meta,
           source: 'managed',
           auth: {
             alive: true,
@@ -418,7 +443,7 @@ async function handle(req) {
       details: {
         secretToStore: JSON.stringify({ kind, value }),
         maskedSecret: maskSecret(value),
-        meta: { kind, roles: endfieldRoles }
+        meta
       }
     };
   }
@@ -449,10 +474,12 @@ async function handle(req) {
     for (const acc of accounts) {
       let session;
       let roles;
+      let meta;
       try {
         const { kind, value } = parseStoredSecret(acc.secret);
         session = await authenticate(kind, value);
         roles = await fetchBindings(session);
+        meta = roleMeta(kind, roles);
       } catch (err) {
         const authFailed = err instanceof SklandError ? err.authFailed : false;
         const message = err instanceof SklandError ? err.message : '读取森空岛登录态失败。';
@@ -467,7 +494,7 @@ async function handle(req) {
             message
           },
           targets: op === 'checkin.run'
-            ? Object.entries(GAMES).map(([gameKey, gameName]) => ({
+            ? Object.entries(CHECKIN_GAMES).map(([gameKey, gameName]) => ({
                 targetId: `${gameKey}_unavailable`,
                 name: gameName,
                 status: authFailed ? 'auth_required' : 'failed',
@@ -488,13 +515,13 @@ async function handle(req) {
       };
 
       if (op === 'auth.verify') {
-        reported.push({ accountId: acc.id, label: acc.label, source: 'managed', auth, targets: [] });
+        reported.push({ accountId: acc.id, label: acc.label, source: 'managed', meta, auth, targets: [] });
         continue;
       }
 
       const targets = [];
       let accountAuth = auth;
-      for (const [gameKey, gameName] of Object.entries(GAMES)) {
+      for (const [gameKey, gameName] of Object.entries(CHECKIN_GAMES)) {
         const matched = roles.filter((r) => r.game === gameKey);
         if (matched.length === 0) {
           targets.push({
@@ -540,7 +567,7 @@ async function handle(req) {
           }
         }
       }
-      reported.push({ accountId: acc.id, label: acc.label, source: 'managed', auth: accountAuth, targets });
+      reported.push({ accountId: acc.id, label: acc.label, source: 'managed', meta, auth: accountAuth, targets });
     }
 
     return {

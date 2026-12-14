@@ -8,7 +8,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { createInterface } from 'node:readline'
 import { crc32, deflateRawSync } from 'node:zlib'
-import { openDb, clock, record, register, logs } from '../src/core/db.mjs'
+import { openDb, clock, record, register, logs, saveAuth } from '../src/core/db.mjs'
 import { Hub } from '../src/core/hub.mjs'
 import { pickPath } from '../src/core/picker.mjs'
 import { serveAdmin } from '../src/core/server.mjs'
@@ -328,4 +328,97 @@ test('WorkBuddy status over HTTP reads only a saved result and standalone previe
     headers: { origin, Cookie: boot.headers.get('set-cookie').split(';')[0],
       'X-CSRF-Token': (await boot.json()).data.csrfToken }, body: JSON.stringify({ level: 'ok' }) })
   assert.deepEqual((await preview.json()).data, { native: false })
+})
+
+test('legacy account code migration is stable and auth updates preserve absent metadata', () => {
+  const root = temporary()
+  let db = openDb(root)
+  try {
+    db.exec(`DROP INDEX account_codes; ALTER TABLE accounts DROP COLUMN route_code;
+      INSERT INTO accounts(plugin_id,account_id,sort_order) VALUES('skland','a',1),('skland','b',0),('workbuddy','c',0)`)
+    db.close()
+    db = openDb(root)
+    const codes = () => db.prepare('SELECT route_code FROM accounts ORDER BY account_id').all().map(a => a.route_code)
+    assert.deepEqual(codes(), ['sk2', 'sk1', 'wb1'])
+    const account = { accountId: 'a', label: 'A', auth: { alive: true } }
+    const meta = { games: [{ gameKey: 'endfield' }] }
+    saveAuth(db, 'skland', { ...account, meta })
+    saveAuth(db, 'skland', account)
+    assert.deepEqual(JSON.parse(db.prepare("SELECT meta_json FROM accounts WHERE account_id='a'").get().meta_json), meta)
+    db.close()
+    db = openDb(root)
+    assert.deepEqual(codes(), ['sk2', 'sk1', 'wb1'])
+  } finally {
+    db.close()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('disabled discovery, icon whitelist, account routes and global timing over HTTP', async t => {
+  const { hub, root, clean } = fixture()
+  t.after(clean)
+  const icons = path.join(root, 'plugins/example/icons')
+  fs.mkdirSync(icons)
+  fs.copyFileSync('plugins/skland/icons/endfield.png', path.join(icons, 'game.png'))
+  fs.copyFileSync('plugins/example/icon.svg', path.join(icons, 'game.svg'))
+  fs.writeFileSync(path.join(icons, 'bad.js'), 'not an image')
+  hub.settings.adminPort = hub.settings.dataPort = 0
+  const service = await serveAdmin(hub)
+  t.after(() => service.close())
+  const origin = new URL(hub.adminUrl()).origin
+  const headers = { origin }
+  const call = (route, method = 'GET', data) => fetch(origin + '/api/v1' + route, { headers, method, body: JSON.stringify(data) })
+  const session = await call('/session/bootstrap', 'POST', {})
+  headers.Cookie = session.headers.get('set-cookie').split(';')[0]
+  headers['X-CSRF-Token'] = (await session.json()).data.csrfToken
+  const plugin = '/plugins/example'
+  const detection = (await (await call(plugin + '/detect')).json()).data
+  assert.equal(detection.details.healthy, true)
+  assert.deepEqual(detection.detectedPaths, {})
+  assert.equal(hub.plugin('example').enabled, false)
+  for (const ext of ['png', 'svg']) {
+    const icon = await call(plugin + '/assets/game.' + ext)
+    assert.equal(icon.status, 200)
+    assert.equal(icon.headers.get('x-content-type-options'), 'nosniff')
+    if (ext === 'svg') assert.match(icon.headers.get('content-security-policy'), /sandbox/)
+    assert.deepEqual(Buffer.from(await icon.arrayBuffer()), fs.readFileSync(path.join(icons, 'game.' + ext)))
+  }
+  for (const name of ['bad.js', '..%2Ficon.svg', 'missing.png']) assert.equal((await call(plugin + '/assets/' + name)).status, 404)
+  assert.equal(hub.settings.dataCooldownSeconds, 60)
+  for (const dataCooldownSeconds of [4, 3601, 5.5]) assert.equal((await call('/settings', 'PATCH', { dataCooldownSeconds })).status, 400)
+  assert.equal((await call('/settings', 'PATCH', { dataCooldownSeconds: 5, globalRateLimitSeconds: 1 })).status, 200)
+  hub.patch('example', { enabled: true })
+  const add = async accountId => (await (await call(plugin + '/accounts/configure', 'POST', { accountId, alias: accountId, token: 'demo-ok' })).json()).data.account
+  const first = await add('first')
+  const second = await add('second')
+  assert.deepEqual([first.code, second.code], ['ex1', 'ex2'])
+  const old = second.subRoutes[0].url
+  assert.equal((await (await fetch(old)).json()).user.name, 'second')
+  const edit = body => call(plugin + '/accounts/second', 'PATCH', body)
+  for (const code of ['ABC', 'a-b', '', 'a'.repeat(33), 42]) assert.equal((await edit({ code })).status, 400)
+  const conflict = await edit({ code: 'ex1' })
+  assert.equal(conflict.status, 409)
+  assert.equal((await conflict.json()).error.code, 'CODE_CONFLICT')
+  const { account, accounts } = (await (await edit({ code: 'abc', label: 'Updated' })).json()).data
+  assert.deepEqual(account, accounts[1])
+  assert.equal(hub.snapshots.size, 0)
+  assert.equal((await fetch(old)).status, 404)
+  const route = account.subRoutes[0]
+  assert.equal(route.path, '/v1/example/card/abc')
+  assert.equal((await (await fetch(route.url)).json()).user.name, 'Updated')
+  const cache = hub.snapshots.get(route.path)
+  cache.requests = Array(10).fill(Date.now() - 2000)
+  cache.attempted = Date.now() - 6000
+  assert.equal((await fetch(route.url)).status, 200)
+  assert.equal(cache.requests.length, 1)
+  assert.ok(cache.attempted >= cache.requests[0])
+  const run = t.mock.method(hub, 'execute', async (p, op, input, selected) => {
+    assert.equal(op, 'data.query')
+    assert.equal(selected[0].id, 'second')
+    assert.equal(input.binding.accountId, 'second')
+    return { details: { routeId: input.routeId, data: { role: input.binding.roleId } } }
+  })
+  for (const role of ['10', '20', '10']) assert.deepEqual(await (await fetch(route.url + '?role=' + role)).json(), { role })
+  assert.equal(run.mock.callCount(), 2)
+  assert.equal(hub.snapshots.size, 3)
 })

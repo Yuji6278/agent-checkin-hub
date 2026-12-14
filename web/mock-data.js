@@ -3,7 +3,7 @@
 function createPreview(theme) {
   const settings = {
     theme, adminPort: 37211, dataPort: 37212, bootDelayMinutes: 3,
-    globalRateLimitSeconds: 5, requestTimeoutSeconds: 10, batchTimeoutSeconds: 300,
+    dataCooldownSeconds: 60, globalRateLimitSeconds: 5, requestTimeoutSeconds: 10, batchTimeoutSeconds: 300,
     deployDir: "D:\\Apps\\AgentCheckin", dataDir: "%LocalAppData%\\AgentCheckin"
   };
   const day = offset => {
@@ -22,7 +22,7 @@ function createPreview(theme) {
     };
   }
   const sk = plugin("skland", "森空岛", "明日方舟 · 终末地", "paste", ["明日方舟","终末地"],
-    [{id:"1", label:"林间来信", source:"官服", meta:{roles:[{roleId:"10001",label:"林间来信 · 官服"},{roleId:"10002",label:"北境 · 渠道服"}]}}], "/v1/endfield/card");
+    [{id:"1", label:"林间来信", source:"官服", meta:{games:skGames()}}], "/v1/endfield/card");
   const wb = plugin("workbuddy", "WorkBuddy", "本机账号 · cc-switch 备份", "external_client", ["每日积分"],
     [{id:"2", label:"本机账号", source:"WorkBuddy"}, {id:"3", label:"备份账号", source:"cc-switch", expiresAt:day(5)}], "/v1/workbuddy/status");
   const bili = plugin("bilibili", "Bilibili", "直播签到 · OAuth 授权", "oauth", ["直播签到"],
@@ -39,15 +39,43 @@ function createPreview(theme) {
   sk.enabled = wb.enabled = example.enabled = true;
   sk.schedule.autoTime = "00:07";
   wb.schedule.autoTime = "00:05";
-  sk.externalData.binding = {accountId:"1", roleId:"10001",roleLabel:"林间来信 · 官服"};
-  sk.authUi.fields = [{key:"alias", label:"账号备注"}, {key:"token", label:"登录信息样例", type:"secret_paste", required:true}];
-  sk.authUi.steps = ["使用虚构的登录信息，或点击下方按钮填入样例。"];
-  wb.authUi.steps = ["可留空模拟自动探测，或选择文件、所在文件夹。"];
-  wb.authUi.fields = [
-    {key:"exePath", type:"file_path", label:"WorkBuddy 客户端路径", accept:".exe", placeholder:"D:\\Apps\\WorkBuddy\\WorkBuddy.exe"},
-    {key:"ccSwitchPath", type:"file_path", label:"cc-switch 备份文件路径", accept:".json", placeholder:"C:\\Users\\Demo\\.cc-switch\\workbuddy_accounts.json"},
-    {key:"workerScriptPath", type:"file_path", label:"本机签到适配器脚本路径", accept:".cjs,.js", placeholder:"D:\\Apps\\WorkBuddy\\daily_check_in\\checkin.cjs"}
+  sk.authUi.fields = [
+    {key:"alias", label:"账号备注"},
+    {key:"kind", type:"select", label:"凭据类型", required:true, defaultValue:"auto", options:[
+      {value:"auto",label:"自动识别 / 官方凭证页 JSON（推荐）"},
+      {value:"token",label:"鹰角通行证 Token"}, {value:"cred",label:"森空岛 Cred"}
+    ]},
+    {key:"token", label:"登录信息样例", type:"secret_paste", required:true}
   ];
+  sk.authUi.steps = ["使用虚构的登录信息，或点击下方按钮填入样例。"];
+  wb.authUi.steps = ["以下为模拟探测结果，可选择文件或所在文件夹。"];
+  wb.authUi.fields = [
+    {key:"exePath", type:"file_path", label:"WorkBuddy 客户端路径（优先自动检测，检测失败需要手动选择）", accept:".exe"},
+    {key:"ccSwitchPath", type:"file_path", label:"cc-switch 备份文件路径（多账号可选，优先自动检测，检测失败需要手动选择）", accept:".json"}
+  ];
+  const detectedPaths = {exePath:"D:\\Apps\\WorkBuddy\\WorkBuddy.exe",ccSwitchPath:"C:\\Users\\Demo\\.cc-switch\\workbuddy_accounts.json"};
+
+  function skGames() {
+    return [["arknights","明日方舟","林间来信"],["endfield","终末地","北境"],
+      ["exastris","来自星尘","晨星"],["popucom","泡姆泡姆","泡泡"]].map(([gameKey,gameName,label],i)=>
+      ({gameKey,gameName,label,roleId:String(10001+i),channel:"官服",iconUrl:`../plugins/skland/icons/${gameKey}.png`}));
+  }
+  function syncRoutes(p) {
+    const prefix = p===wb ? "wb" : p.id.replace(/[^a-z0-9]/g,"").slice(0,2) || "ex";
+    for (const account of p.accounts) {
+      if (!account.code) {
+        let n = 1;
+        while (p.accounts.some(a=>a.code===prefix+n)) n++;
+        account.code = prefix+n;
+      }
+      account.iconUrl = p.iconUrl;
+      account.subRoutes = p.externalData.routes.map(route=>{
+        const path = route.path+"/"+account.code;
+        return {id:route.path.split("/").pop(),label:p.name,path,url:`http://127.0.0.1:${settings.dataPort}${path}`};
+      });
+    }
+  }
+  plugins.forEach(syncRoutes);
 
   function businessDate(p) {
     return new Date().toTimeString().slice(0,5) < p.schedule.resetTime ? day(-1) : today;
@@ -155,7 +183,7 @@ function createPreview(theme) {
       case "/system/pick-path": {
         const ext = body.accept?.split(",")[0];
         const field = wb.authUi.fields.find(f=>f.accept.split(",").includes(ext));
-        const path = field?.placeholder || "D:\\Apps\\Demo\\client.exe";
+        const path = detectedPaths[field?.key] || "D:\\Apps\\Demo\\client.exe";
         return {cancelled:false, path:body.mode==="folder" ? path.slice(0,path.lastIndexOf("\\")) : path};
       }
       case "/settings/reset-port":
@@ -164,7 +192,9 @@ function createPreview(theme) {
       case "/settings": {
         const next = {...settings,...body};
         if (next.adminPort === next.dataPort) throw new Error("两个服务需要使用不同端口");
-        return Object.assign(settings, next);
+        Object.assign(settings, next);
+        plugins.forEach(syncRoutes);
+        return settings;
       }
       case "/plugins": return plugins;
       case "/plugins/import": return install(body, query.overwrite);
@@ -194,21 +224,37 @@ function createPreview(theme) {
       if (body.schedule) Object.assign(p.schedule,body.schedule);
       if (body.externalData) Object.assign(p.externalData,body.externalData);
       if (body.enabled !== undefined) p.enabled = body.enabled;
-      if (body.pluginConfig) p.authUi.fields.forEach(f=>f.value=body.pluginConfig[f.key]);
+      if (body.pluginConfig) p.pluginConfig = {...body.pluginConfig};
       return p;
+    }
+    if (operation === "detect") return {detectedPaths:p===wb ? detectedPaths : {},details:{}};
+    if (operation === "accounts" && method === "PATCH") {
+      const account = p.accounts.find(a=>a.id===action);
+      if (body.code !== undefined) {
+        if (!/^[a-z0-9]{1,32}$/.test(body.code)) throw new Error("短 ID 格式不正确");
+        if (p.accounts.some(a=>a!==account && a.code===body.code)) {
+          throw Object.assign(new Error("同一插件下的短 ID 不能重复"),{status:409,code:"CODE_CONFLICT"});
+        }
+        account.code = body.code;
+      }
+      if (body.label !== undefined) account.label = body.label;
+      syncRoutes(p);
+      return {account,accounts:p.accounts};
     }
     if (operation === "readme") return {markdown:p.name+" · "+p.description+"\n\n添加账号后，启用插件并选择每日自动签到时间。"};
     if (operation === "checkin") return {result:record(p,businessDate(p),false,false,true)};
     if (method === "DELETE") {
       p.accounts = p.accounts.filter(a=>a.id !== action);
-      if (p.externalData.binding?.accountId === action) p.externalData.binding = null;
     }
     if (action === "order") p.accounts.sort((a,b)=>body.accountIds.indexOf(a.id)-body.accountIds.indexOf(b.id));
     if (action === "configure") {
+      if (p===wb) p.pluginConfig = {exePath:body.exePath,ccSwitchPath:body.ccSwitchPath};
       let account = p.accounts.find(a=>a.id === body.accountId);
       if (!account) {
         account = {id:String(++serial),source:"预览账号"};
+        if (p===sk) account.meta = {games:skGames()};
         p.accounts.push(account);
+        syncRoutes(p);
       }
       account.label = body.alias || account.label || "示例账号 "+account.id;
       account.auth = {alive:true,status:"alive"};

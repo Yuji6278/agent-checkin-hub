@@ -17,7 +17,7 @@ $options = @(
     '/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/codepage:65001',
     '/warn:4', '/warnaserror+', "/lib:$refDir", "/out:$OutputPath",
     "/win32manifest:$PSScriptRoot\app.manifest", "/win32icon:$PSScriptRoot\app.ico",
-    '/reference:System.dll,System.Core.dll,System.Drawing.dll,System.Windows.Forms.dll,System.Web.Extensions.dll,System.Security.dll'
+    '/reference:System.dll,System.Core.dll,System.Drawing.dll,System.Windows.Forms.dll,System.Web.Extensions.dll,System.Security.dll,Microsoft.CSharp.dll'
 )
 Write-Host "Compiler: $csc"
 & $csc @options @sources

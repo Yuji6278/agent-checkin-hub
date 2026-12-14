@@ -13,7 +13,6 @@ let page = 0, current, editing, flashTimer, selected, pendingZip, imported;
 let plugins = [], settings, summary, stats, archivePage;
 let days = api.forceMock ? 120 : 30, metric = "checkinRate", busy = false;
 let filters = {plugin:"", status:"", date:"", page:1, pageSize:20};
-const opened = new Set();
 const esc = value => String(value ?? "").replace(/[&<>"']/g, c =>
   ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 const base = p => "/plugins/"+encodeURIComponent(p.id);
@@ -102,7 +101,6 @@ function overview() {
 function pluginCard(p,i) {
   const status = p.todayStatus || {};
   const data = p.externalData;
-  const routes = data.routes?.length ? data.routes : [{path:`/v1/plugins/${encodeURIComponent(p.id)}/summary`}];
   const fresh = imported === p.id && !p.enabled;
   function badge(label, value) {
     if (!p.enabled) return `<span class="badge">${label} 停用</span>`;
@@ -120,37 +118,14 @@ function pluginCard(p,i) {
     <div class="config">
       ${button("autoTime","自动签到 "+esc(p.schedule.autoTime || "未设置"),"pencil","plain")}
       ${button("resetTime","日切点 "+esc(p.schedule.resetTime),"pencil","plain")}
-      <div class="row gateway">${toggle("gateway",data.enabled,esc(p.name)+"对外数据接口")}${button("route","对外数据接口",opened.has(p.id)?"up":"down","plain")}</div>
+      <div class="row gateway">${toggle("gateway",data.enabled,esc(p.name)+"对外数据接口")}<span>对外数据接口<small>开启后可在账号管理中复制各账号专属子路由</small></span></div>
       <span class="hint blue">${fresh?"已导入，确认说明后可手动启用":""}</span>
       ${button("readme","插件说明",null,"plain",!p.hasReadme)}
       ${p.protected || p.isProtected ? "" : button("uninstall","卸载",null,"plain red")}
     </div>
-    ${routes.map(r=>`<div class="row endpoint"><code>http://127.0.0.1:${settings.dataPort}${esc(r.path || r)}</code>
-      ${button("copyRoute","复制","copy","blue")}</div>`).join("")}
-    ${opened.has(p.id) ? routeForm(p) : ""}
   </section>`;
 }
 
-function roleOptions(p, account, binding = {}) {
-  const roles = p.accounts.filter(a=>!account || accountId(a)===account).flatMap(a=>a.roles || a.meta?.roles || []);
-  const options = new Map(roles.map(r=>[String(r.roleId ?? r.id ?? r),r.label || r.name || r.roleId || r.id || r]));
-  if (binding.roleId && !options.has(binding.roleId)) options.set(binding.roleId,binding.roleLabel || binding.roleId);
-  return `<option value="">自动选择</option>` + [...options].map(([id,label])=>
-    `<option value="${esc(id)}" ${id===binding.roleId?"selected":""}>${esc(label)}</option>`).join("");
-}
-function routeForm(p) {
-  const data = p.externalData;
-  const binding = data.binding || {};
-  const hasRoles = p.id==="skland" || binding.roleId || p.accounts.some(a=>a.roles?.length || a.meta?.roles?.length);
-  return `<form class="route" data-form="binding">
-    <label>展示账号<select name="accountId"><option value="">未绑定</option>
-      ${p.accounts.map(a=>`<option value="${esc(accountId(a))}" ${accountId(a)===binding.accountId?"selected":""}>${esc(a.label)}</option>`).join("")}
-    </select></label>
-    ${hasRoles?`<label>副屏角色<select name="roleId">${roleOptions(p,binding.accountId,binding)}</select></label>`:""}
-    <label>缓存秒数<input type="number" min="5" max="3600" required name="cooldownSeconds" value="${data.cooldownSeconds ?? data.routes?.[0]?.refreshCooldownSeconds ?? 60}"></label>
-    <label>频控秒数<input type="number" min="1" max="300" required name="rateLimitSeconds" value="${data.rateLimitSeconds ?? data.routes?.[0]?.rateLimitWindowSeconds ?? 5}"></label>
-    <button>保存接口设置</button></form>`;
-}
 function panelTitle(title) {
   return `<div class="heading"><h2>${title}</h2>${small("close","关闭","close")}</div>`;
 }
@@ -176,6 +151,23 @@ function authLabel(a) {
   const status = a.auth?.status;
   return ({alive:"正常",expiring:"即将到期",expired:"已过期",auth_required:"需登录",error:"异常"})[status] || "待验活";
 }
+function games(a) {
+  const list = a.meta?.games;
+  if (!list?.length) return "";
+  return `<div class="games">${list.map(game=>{
+    const src = api.offline ? `../plugins/skland/icons/${game.gameKey}.png` : game.iconUrl;
+    const image = /^(?:\.\.\/plugins\/skland\/icons|\/api\/v1\/plugins\/skland\/assets)\/[a-z0-9_-]+\.png$/.test(src)
+      ? `<img src="${esc(src)}" alt="">` : "";
+    return `<div class="row">${image}<div>${esc(game.gameName)}<small>${esc([game.label || game.roleId,game.channel].filter(Boolean).join(" · "))}</small></div></div>`;
+  }).join("")}</div>`;
+}
+function accountRoutes(p,a) {
+  return `<form data-form="code">
+    <label>短 ID<input name="code" required pattern="[a-z0-9]{1,32}" value="${esc(a.code)}" autocomplete="off" spellcheck="false"></label>
+    <button disabled>保存</button><small class="red" role="status"></small>
+  </form>${(a.subRoutes || []).map(r=>`<div class="row endpoint"><code>${esc(r.url)}</code>${button("copyRoute","复制子路由","copy","blue")}</div>`).join("")}
+  ${p.externalData.enabled?"":"<small class='warn'>当前对外接口未开启</small>"}`;
+}
 function accountsPanel() {
   const p = current;
   const mode = p.authUi?.mode;
@@ -184,26 +176,47 @@ function accountsPanel() {
       ${mode==="external_client"?button("paths","配置路径","settings"):""}
       ${mode && mode!=="none"?button("add","添加登录","plus","primary"):""}</div>
     ${p.accounts.map((a,i)=>`<section data-account="${esc(accountId(a))}">
-      <div class="row">${arrows(i,p.accounts)}
+      <div class="row">${arrows(i,p.accounts)}${logo(p)}
         <div><b>${esc(a.label)}</b><small>${esc(a.source)} ${esc(a.maskedSecret)} ${a.expiresAt?"· 到期 "+esc(a.expiresAt):""}</small></div>
         <span class="badge ${a.auth?.status==="alive"?"ok":"warn"}">${esc(authLabel(a))}</span>
       </div>
+      ${p.id==="skland"?games(a):""}
+      <div class="account-routes">${accountRoutes(p,a)}</div>
       <div class="row tools">${button("verify","手动验活","shield")}${mode && mode!=="none"?button("login","重新登录"):""}${button("delete","删除",null,"plain red")}</div>
     </section>`).join("") || "<p>暂无账号</p>"}`;
   if (!drawer.open) drawer.showModal();
 }
-function login(action,a) {
+async function login(action,a) {
   editing = a;
   const ui = current.authUi;
+  let detected = {};
+  if (ui.mode==="external_client") {
+    try {
+      detected = (await request(base(current)+"/detect")).detectedPaths || {};
+    } catch (error) {
+      if (error.offline) throw error;
+      // 探测失败仍允许手动选择。
+    }
+  }
   const oauth = api.offline && ui.mode === "oauth";
   const fields = (ui.fields || []).map((f,i)=>{
     const secret = f.type?.startsWith("secret") || f.type==="password";
-    const value = secret ? "" : f.key==="alias" && a ? a.label : current.pluginConfig?.[f.key] ?? f.value ?? f.default ?? "";
+    const label = `<label for="field-${i}">${esc(f.label)}</label>`;
+    const attrs = `id="field-${i}" name="${esc(f.key)}" ${f.required?"required":""}`;
+    const saved = current.pluginConfig?.[f.key] || f.value;
+    if (f.type==="select") {
+      const options = f.options || [];
+      const selected = saved || f.defaultValue || options[0]?.value;
+      return `${label}<select ${attrs}>${options.map(o=>`<option value="${esc(o.value)}" ${o.value===selected?"selected":""}>${esc(o.label || o.value)}</option>`).join("")}</select>`;
+    }
+    const path = detected[f.key];
+    const value = secret ? "" : f.key==="alias" && a ? a.label : saved || path || f.defaultValue || f.default || "";
     const picker = f.type==="file_path" || (!secret && ui.mode==="external_client" && /path|exe|config|路径|文件|目录/i.test(f.key+f.label));
-    const input = `<input id="field-${i}" name="${esc(f.key)}" type="${secret?"password":"text"}"
-      value="${esc(value)}" autocomplete="off" placeholder="${esc(f.placeholder)}" ${f.required?"required":""}>`;
-    return `<label for="field-${i}">${esc(f.label)}</label>` + (picker ? `<div class="path-picker" data-index="${i}">${input}
-      ${button("file","选择文件","file","blue")}${button("folder","选择文件夹","folder","blue")}</div>` : input);
+    const input = `<input ${attrs} type="${secret?"password":"text"}" value="${esc(value)}" autocomplete="off" placeholder="${esc(f.placeholder)}">`;
+    if (!picker) return label + input;
+    return `${label}<div class="path-picker" data-index="${i}">${input}
+      ${button("file","选择文件","file","blue")}${button("folder","选择文件夹","folder","blue")}</div>
+      <small class="${path?"ok":"warn"}">${path?"已自动检测到":"未检测到，请手动选择"}${saved?" · 已优先填入保存的路径":""}</small>`;
   }).join("");
   popup(action==="paths"?"配置路径":esc(ui.title || (a?"重新登录":"添加登录")),`<form data-form="${action==="paths"?"paths":"login"}">
     <ol>${(ui.steps||[]).map(t=>`<li>${esc(t)}</li>`).join("")}</ol>
@@ -289,7 +302,8 @@ function archive() {
 function system() {
   const timing = [
     ["bootDelayMinutes","开机延迟","分钟",0,1440,"开机后等多久再签到。调大可等网络就绪，调小能更早开始。"],
-    ["globalRateLimitSeconds","全局请求间隔","秒",1,300,"两次请求之间至少等多久。调大可减少请求过密，调小能更快跑完一轮。"],
+    ["dataCooldownSeconds","数据刷新冷却（秒）","",5,3600,"同账号冷却期内直接回传缓存，不重复请求官服",60],
+    ["globalRateLimitSeconds","本地请求频控窗口（秒）","",1,300,"防止外部程序高频刷爆本机数据端口",5],
     ["requestTimeoutSeconds","请求超时","秒",1,600,"单次请求最多等多久。调大能容忍慢网络，调小可更快结束卡住的请求。"]
   ];
   return `<h1>系统设置</h1><section class="settings"><h3>本机服务</h3>
@@ -298,8 +312,8 @@ function system() {
       <label>${i?"对外数据端口":"管理界面端口"}：<input type="number" name="port" required min="1024" max="65535" value="${settings[target+"Port"]}"></label>
       <button>保存</button>${button("default","恢复默认")}<small>默认 ${37211+i}</small></form>`).join("")}
     </section><form data-form="settings"><section class="settings"><h3>调度与请求</h3>
-      <small>这些设置决定所有插件何时开始、请求发多快、遇到慢响应等多久。</small>
-      ${timing.map(([key,label,unit,min,max,help])=>`<label>${label}<input type="number" required min="${min}" max="${max}" name="${key}" value="${settings[key]}">${unit}</label><small>${help}</small>`).join("")}
+      <small>以下设置对所有插件生效。</small>
+      ${timing.map(([key,label,unit,min,max,help,fallback])=>`<label>${label}<input type="number" required min="${min}" max="${max}" name="${key}" value="${settings[key] ?? fallback}">${unit}</label><small>${help}</small>`).join("")}
       <footer><button class="primary">保存设置</button></footer></section></form>
     <section class="settings"><h3>目录分层</h3>
       ${["deploy","data"].map((target,i)=>`<div class="row folder"><div><b>${i?"运行数据与凭据目录":"常驻部署目录"}</b>
@@ -514,10 +528,6 @@ async function click(el) {
       }
       return flash("接口地址已复制");
     }
-    case "route":
-      if (opened.has(p.id)) opened.delete(p.id);
-      else opened.add(p.id);
-      break;
     case "gateway": return patch(p,{externalData:{enabled:!p.externalData.enabled}});
     case "enabled":
       await patch(p,{enabled:!p.enabled});
@@ -603,14 +613,12 @@ async function submit(form) {
     case "settings":
       return saveSettings(Object.fromEntries(Object.entries(fields).map(([key,v])=>[key,Number(v)])));
     case "port": return saveSettings({[form.dataset.target+"Port"]:Number(fields.port)});
-    case "binding": {
-      const p = plugins.find(item=>item.id===form.closest("[data-id]").dataset.id);
-      const {accountId,roleId,cooldownSeconds,rateLimitSeconds} = fields;
-      const binding = accountId || roleId ? {
-        accountId:accountId || null, roleId:roleId || null,
-        roleLabel:roleId ? form.elements.roleId.selectedOptions[0].textContent : null
-      } : null;
-      return patch(p,{externalData:{binding,cooldownSeconds:Number(cooldownSeconds),rateLimitSeconds:Number(rateLimitSeconds)}});
+    case "code": {
+      const id = form.closest("[data-account]").dataset.account;
+      const result = await request(base(current)+"/accounts/"+encodeURIComponent(id),"PATCH",{code:fields.code});
+      current.accounts = result.accounts;
+      form.parentElement.innerHTML = accountRoutes(current,result.account);
+      return flash("短 ID 和专属子路由已更新");
     }
     case "time":
       await request(base(current),"PATCH",{schedule:{[form.dataset.key]:fields.hour+":"+fields.minute}});
@@ -659,13 +667,17 @@ document.addEventListener("submit",event=>{
   event.preventDefault();
   perform(()=>submit(event.target));
 });
+drawer.addEventListener("input",event=>{
+  const input = event.target;
+  if (input.form?.dataset.form!=="code") return;
+  const valid = /^[a-z0-9]{1,32}$/.test(input.value);
+  input.setAttribute("aria-invalid",String(!valid));
+  input.form.querySelector("small").textContent = valid ? "" : "请输入 1–32 位小写英文字母或数字";
+  input.form.querySelector("button").disabled = !valid || input.value===input.defaultValue;
+});
 document.addEventListener("change",event=>{
   const el = event.target;
   const {filter} = el.dataset;
-  if (el.name==="accountId" && el.closest('[data-form="binding"]') && el.form.elements.roleId) {
-    const plugin = plugins.find(p=>p.id===el.closest("[data-id]").dataset.id);
-    el.form.elements.roleId.innerHTML = roleOptions(plugin,el.value);
-  }
   if (el.id==="theme") return perform(()=>saveSettings({theme:el.value}));
   if (el.id==="zip") return perform(()=>upload(el.files[0]));
   if (filter) perform(()=>historyPage({...filters,[filter]:filter==="pageSize"?Number(el.value):el.value,page:1}));

@@ -1,6 +1,7 @@
 ﻿param(
     [string]$TargetDir = 'D:\System Tools\AgentCheckin',
     [switch]$IncludePortableNode,
+    [switch]$PublicOnly,
     [string]$PackageZipPath = ''
 )
 
@@ -18,12 +19,25 @@ Copy-Item -Force $builtExe (Join-Path $TargetDir 'AgentCheckin.exe')
 Copy-Item -Force (Join-Path $repoRoot 'package.json') (Join-Path $TargetDir 'package.json')
 Copy-Item -Force (Join-Path $repoRoot 'README.md') (Join-Path $TargetDir 'README.md')
 
-foreach ($sub in @('src\core', 'src\cli', 'web', 'contracts', 'plugins\example', 'plugins\skland', 'plugins\workbuddy')) {
+foreach ($sub in @('src\core', 'src\cli', 'web', 'contracts', 'plugins\example', 'plugins\skland')) {
     $srcPath = Join-Path $repoRoot $sub
     $dstPath = Join-Path $TargetDir $sub
     if (Test-Path $dstPath) { Remove-Item -Recurse -Force $dstPath }
     New-Item -ItemType Directory -Force -Path $dstPath | Out-Null
     Copy-Item -Recurse -Force (Join-Path $srcPath '*') $dstPath
+}
+
+if (-not $PublicOnly) {
+    $localPluginsRoot = Join-Path $repoRoot 'local-plugins'
+    if (Test-Path $localPluginsRoot) {
+        foreach ($dir in (Get-ChildItem -Directory $localPluginsRoot)) {
+            $dstPath = Join-Path $TargetDir (Join-Path 'plugins' $dir.Name)
+            if (Test-Path $dstPath) { Remove-Item -Recurse -Force $dstPath }
+            New-Item -ItemType Directory -Force -Path $dstPath | Out-Null
+            Copy-Item -Recurse -Force (Join-Path $dir.FullName '*') $dstPath
+            Write-Host ("   已部署本机私有插件: " + $dir.Name)
+        }
+    }
 }
 
 if ($IncludePortableNode) {
