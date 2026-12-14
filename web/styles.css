@@ -41,9 +41,6 @@ button.primary:hover:not(:disabled) { background:#364bc8 }
 nav button { border-radius:0; font-size:15px; padding:0 11px; height:70px; border-bottom:3px solid transparent }
 nav button.active { color:var(--accent); border-color:currentColor; font-weight:600 }
 .icon { width:17px; height:17px; flex:none; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
-#theme svg { width:21px; height:21px }
-.icon-spin { animation:spin .8s linear infinite }
-@keyframes spin { to { transform:rotate(360deg) } }
 h1,h2,h3,p { margin:0 }
 h1 { font-size:26px; letter-spacing:-.6px }
 h2 { font-size:20px }
@@ -61,7 +58,6 @@ strong { display:inline-block; font-size:35px; line-height:1.35; margin:5px 5px 
 em { font-style:normal; font-size:23px; color:var(--muted); font-weight:500 }
 .ring { width:80px; fill:none; stroke-width:7px }
 .ring text { fill:var(--ink); font-size:14px; font-weight:600 }
-.spark { width:34%; color:var(--ok) }
 .ok { color:var(--ok) }
 .warn { color:var(--warn) }
 .red { color:var(--red) }
@@ -71,13 +67,10 @@ em { font-style:normal; font-size:23px; color:var(--muted); font-weight:500 }
 .top { padding:18px 24px 18px 16px; gap:16px }
 .arrows { display:grid; gap:1px }
 .arrows button { padding:1px 4px }
-.logo { width:44px; border-radius:12px; padding:4px }
-.sk { background:#202624 }
-.wb { background:#4369f6 }
-.bili { background:#e581a1 }
+.logo { width:44px; border-radius:12px }
 .identity { width:29% }
 .badge { display:inline-flex; align-items:center; gap:6px; border-radius:6px; padding:4px 9px; font-size:13px; background:color-mix(in srgb,currentColor 9%,var(--card)); white-space:nowrap }
-.badge:not(.warn,.ok) { color:var(--muted) }
+.badge:not(.warn,.ok,.red) { color:var(--muted) }
 .badge:before { content:""; width:6px; height:6px; background:currentColor; border-radius:50% }
 .switch { display:flex; width:38px; height:22px; border-radius:15px; padding:3px; background:#9ca8ba; border:0; justify-content:start }
 .switch:before { content:""; width:16px; height:16px; background:white; border-radius:50%; box-shadow:0 1px 3px #0002 }
@@ -143,7 +136,6 @@ aside { position:fixed; left:18px; bottom:18px; width:min(360px,90%) }
   .metrics { gap:10px }
   .metrics section { padding:12px 20px }
   strong { font-size:25px }
-  .spark { width:90px }
   .top .badges { order:3; width:100% }
   .top>.actions { padding:0 }
   .actions { margin-left:0 }
@@ -155,7 +147,7 @@ aside { position:fixed; left:18px; bottom:18px; width:min(360px,90%) }
   .legend { gap:8px }
 }
 @media(max-width:560px) {
-  .local .dot,nav .icon,.config .icon-clock { display:none }
+  nav .icon { display:none }
   nav { gap:0; justify-content:space-between }
   nav button { padding:0 4px; font-size:14px }
   .actions button { font-size:13px; padding:7px 8px }
@@ -167,4 +159,54 @@ aside { position:fixed; left:18px; bottom:18px; width:min(360px,90%) }
   .plot { height:auto }
   .details { padding:14px }
   .date { width:100% }
+}
+
+.dot.offline:before { background:#da9126 }
+#theme { border:1px solid var(--border); color:var(--ink); cursor:pointer }
+select option { color:var(--ink); background:var(--card) }
+.service { width:76px; height:76px; display:grid; place-items:center; color:var(--accent); background:color-mix(in srgb,currentColor 8%,var(--card)); border-radius:24px }
+.service svg { width:39px; height:39px; stroke-width:1.5 }
+.logo { height:44px; flex:none; display:grid; place-items:center; background:var(--soft); color:var(--accent); position:relative; overflow:hidden }
+.logo img { position:absolute; width:100%; height:100%; object-fit:contain; background:var(--card) }
+.logo:has(img) .icon { visibility:hidden }
+.fresh,[data-action=import] { border-color:var(--accent); box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 8%,transparent) }
+.identity,h3,.details,.log,.folder,dialog,.notice { overflow-wrap:anywhere; min-width:0 }
+.identity h3 small { font-weight:400; margin:0 }
+.config .plain { color:var(--ink) }
+.config .red { color:var(--red) }
+.config .icon-pencil { color:var(--accent); width:15px }
+.route input[type=number],[name=days] { width:86px }
+.route label { min-width:0 }
+.route input,.route select,.archive select { max-width:210px }
+.settings .row { margin-top:16px }
+.settings .row label,.settings .row small { margin:0 }
+.folder { justify-content:space-between; border-top:1px solid var(--line); padding-top:15px }
+.folder>div { min-width:0; flex:1 1 350px }
+.folder code { margin-left:16px }
+.segment { border-radius:10px; background:var(--soft); margin:auto; padding:4px; width:fit-content; display:flex }
+.segment button { font-size:13px; border-color:transparent; background:transparent }
+.segment [aria-pressed=true] { font-weight:600; border-color:var(--border); background:var(--card); box-shadow:0 2px 5px #1112 }
+.segment [aria-pressed=false] { color:var(--muted) }
+pre { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; color:var(--muted) }
+.details>div { min-width:0 }
+dialog input { width:100%; margin-top:6px }
+.time { margin-top:18px; font-size:18px }
+.drop { display:grid; justify-items:center; padding:32px 10px; border:2px dashed var(--border); border-radius:12px; background:var(--soft); cursor:pointer; gap:12px }
+.drop input { width:80%; font-size:13px }
+.drop:hover,.drop.drag { color:var(--accent); border-color:var(--accent) }
+.danger { --alert:#fff0ef; border:2px solid #dc433a }
+.dark .danger { --alert:#421f27; border-color:#ff827c }
+.danger button:last-child,.danger button:last-child:hover { background:var(--alert); border-color:transparent }
+.danger small,.danger button.plain { color:var(--red) }
+.danger h3 { font-size:19px }
+.danger h3 svg { width:24px; height:24px }
+body[aria-busy] :is(button,input,select) { pointer-events:none }
+body[aria-busy] { cursor:progress }
+:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+@media(max-width:560px) {
+  .local { gap:6px; margin:0 }
+  .settings label { grid-template-columns:102px 94px 1fr }
+  .config { gap:6px }
+  .segment button { padding:6px }
+  .logo { height:33px }
 }

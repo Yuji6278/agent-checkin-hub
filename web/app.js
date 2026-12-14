@@ -1,39 +1,51 @@
+"use strict";
+
 const $ = selector => document.querySelector(selector);
 const main = $("main");
 const drawer = $("#drawer");
 const modal = $("#modal");
 const tabs = ["总览与插件", "日志与统计", "系统设置"];
-let page = 0, current, editing, running, selected, flashTimer, poll;
-let filters = { plugin: "", status: "", date: "" };
-const previewGood = logs.find(l => !l.bad);
-const previewBad = logs.find(l => l.bad);
+
+const flashNode = $("#flash");
+const systemDark = matchMedia("(prefers-color-scheme: dark)");
+const request = api.request;
+let page = 0, current, editing, flashTimer, selected, pendingZip, imported;
+let plugins = [], settings, summary, stats, archivePage;
+let days = 30, metric = "checkinRate", busy = false;
+let filters = {plugin:"", status:"", date:"", page:1, pageSize:20};
+const opened = new Set();
+const esc = value => String(value ?? "").replace(/[&<>"']/g, c =>
+  ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+const base = p => "/plugins/"+encodeURIComponent(p.id);
+const accountId = a => String(a.accountId ?? a.id);
+const pad = n => String(n).padStart(2,"0");
+
 const paths = {
   grid: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
   chart: "M4 3v18h17M9 16v-5m5 5V5m5 11V9",
   settings: "M3 7h4m4 0h10M3 17h10m4 0h4M7 5h4v4H7zM13 15h4v4h-4z",
-  moon: "M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10Z",
-  sun: "M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2",
   bell: "M5 10a7 7 0 0 1 14 0v5l2 3H3l2-3zM10 21h4",
   play: "M6 4l14 8-14 8z", up: "M6 15l6-6 6 6", down: "M6 9l6 6 6-6",
   right: "M9 6l6 6-6 6", close: "M6 6l12 12M6 18 18 6",
   shield: "M12 2 3 6v5q0 7 9 11 9-4 9-11V6zM8 12l3 3 5-6",
   calendar: "M3 5h18v16H3zM7 3v4m10-4v4M3 10h18M8 15l3 3 5-5",
   server: "M3 4h18v6H3zM3 14h18v6H3zM7 7h1m-1 10h1",
-  clock: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2",
+  pencil: "M4 16 16 4l4 4L8 20l-5 1zM14 6l4 4",
   user: "M15 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M3 21a8 7 0 0 1 16 0M18 5q6 3 0 6m1 4q3 1 3 5",
-  spin: "M21 12a9 9 0 1 1-9-9", plus: "M12 5v14M5 12h14", check:"M4 12l5 5L20 6"
+  plus: "M12 5v14M5 12h14", check:"M4 12l5 5L20 6"
 };
 function icon(name) {
   return `<svg class="icon icon-${name}" viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[name]}"/></svg>`;
 }
-function logo(id) {
-  const marks = {
-    sk: '<path d="M5 24 18 4l13 20-13 8z" fill="#def85d"/><path d="m9 23 9-14 3 5-6 9h6l3-5 3 5-9 5z" fill="#1a2121"/>',
-    wb: '<path d="M5 10l7 16 6-12 6 12 7-16" fill="none" stroke="white" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="18" cy="8" r="3" fill="#83edff"/>',
-    bili: '<path d="m12 6 5 5m7-5-5 5M8 11h20q3 0 3 3v12q0 3-3 3H8q-3 0-3-3V14q0-3 3-3M13 18v4m10-4v4" fill="none" stroke="white" stroke-width="3" stroke-linecap="round"/>'
-  };
-  return `<svg class="logo ${id}" viewBox="0 0 36 36" aria-hidden="true">${marks[id]}</svg>`;
+
+function logo(p) {
+  const path = "/api/v1"+base(p)+"/icon";
+  const src = api.offline || p.iconUrl === path ? p.iconUrl : p.iconUrl ? path : null;
+  return `<span class="logo">${icon("grid")}${src ? `<img alt="" src="${esc(src)}">` : ""}</span>`;
 }
+document.addEventListener("error", e => {
+  if (e.target instanceof HTMLImageElement) e.target.remove();
+}, true);
 function button(action, label, glyph, css = "", disabled = false) {
   return `<button type="button" data-action="${action}" class="${css}" ${disabled ? "disabled" : ""}>${glyph ? icon(glyph) : ""}${label}</button>`;
 }
@@ -41,34 +53,19 @@ function small(action, label, glyph, disabled = false) {
   return `<button type="button" data-action="${action}" title="${label}" aria-label="${label}" class="plain" ${disabled ? "disabled" : ""}>${icon(glyph)}</button>`;
 }
 function toggle(key, on, label) {
-  return `<button class="switch" role="switch" aria-label="${label}" aria-checked="${on}" data-action="${key}" ${running ? "disabled" : ""}></button>`;
+  return `<button class="switch" role="switch" aria-label="${label}" aria-checked="${on}" data-action="${key}" ></button>`;
 }
 function arrows(index, list) {
-  return `<div class="arrows">${small("up","上移","up",index === 0 || running)}${small("down","下移","down",index === list.length - 1 || running)}</div>`;
+  return `<div class="arrows">${small("up","上移","up",index === 0)}${small("down","下移","down",index === list.length - 1)}</div>`;
 }
 function flash(message) {
   const node = flashNode;
-  (drawer.open ? drawer : document.body).append(node);
+  (modal.open ? modal : drawer.open ? drawer : document.body).append(node);
   node.textContent = message;
   clearTimeout(flashTimer);
   flashTimer = setTimeout(() => node.textContent = "", 3000);
 }
-function businessDay(p) {
-  return p.reset > "14:30" ? days.at(-2) : today;
-}
-function totals(list) {
-  let accounts = 0, warning = 0, done = 0, targets = 0;
-  for (const p of list) {
-    const last = logs.find(l => l.plugin === p.id && l.day === businessDay(p));
-    for (const a of p.accounts) {
-      accounts++;
-      if (a.warning) warning++;
-      targets += p.targets.length;
-      done += last?.accounts.find(item => item.id === a.id)?.items.filter(t => t.done).length || 0;
-    }
-  }
-  return { accounts, warning, done, targets };
-}
+
 function ring(value, total, color) {
   const percent = total ? Math.round(value / total * 100) : 0;
   return `<svg class="ring ${color}" viewBox="0 0 80 80">
@@ -76,55 +73,73 @@ function ring(value, total, color) {
     <circle cx="40" cy="40" r="33" pathLength="100" stroke="currentColor" transform="rotate(-90 40 40)" stroke-dasharray="${percent} 100"/>
     <text x="40" y="45" text-anchor="middle">${percent}%</text></svg>`;
 }
+
 function overview() {
-  const active = plugins.filter(p => p.enabled);
-  const { accounts, warning, done, targets } = totals(active);
-  const routes = plugins.filter(p => p.gateway).length;
-  return `<div class="heading"><h1>今日总览</h1><span class="date">2026 年 12 月 14 日 · 星期一</span>
-    <div class="actions">${button("preview","预览左下角弹窗","bell")}${button("all",running ? "正在签到" : "立即全部签到",running ? "spin" : "play","primary",running || !active.length)}</div></div>
+  const {authSummary:a, checkinSummary:c, externalData:data} = summary;
+  const active = plugins.filter(p=>p.enabled).length;
+  const routes = Array.isArray(data.enabledRoutes) ? data.enabledRoutes.length : data.enabledRoutes;
+  return `<div class="heading"><h1>今日总览</h1><span>${esc(summary.date)} · ${esc(summary.weekday)}</span>
+    <div class="actions">${button("preview","预览左下角弹窗","bell")}${button("all","立即全部签到","play","primary",!active)}</div></div>
     <div class="metrics">
       <section><div><label>${icon("shield")}账号保活</label>
-        <strong>${accounts-warning}<em> / ${accounts}</em></strong> 正常
-        <small class="${warning ? "warn" : "ok"}">${warning ? warning+" 个账号即将到期" : accounts ? "全部账号正常" : "暂无启用账号"}</small></div>${ring(accounts-warning,accounts,"ok")}</section>
-      <section><div><label>${icon("calendar")}业务日签到</label>
-        <strong>${done}<em> / ${targets}</em></strong> 已完成
-        <small>${targets ? targets-done ? (targets-done)+" 个目标待完成" : "全部目标已完成" : "暂无签到目标"}</small></div>${ring(done,targets,"blue")}</section>
-      <section><div><label>${icon("server")}只读数据网关</label>
-        <strong>${routes}</strong> 路已开启<small>127.0.0.1:37212</small></div>
-        <svg class="spark" viewBox="0 0 112 62" aria-label="模拟网关流量">
-          <path d="M1 49H111M1 28H111M1 7H111" stroke="var(--line)"/>
-          <path d="${routes ? "M1 46l10-5 9 2 9-15 10 9 8-4 9-21 10 21 9-6 8 9 9-18 9 5 10-12" : "M1 49H111"}" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" fill="none"/></svg></section>
+        <strong>${a.alive}<em> / ${a.total}</em></strong> 在线
+        <small class="${a.failed?"red":a.expiring?"warn":"ok"}">${a.failed} 个异常 · ${a.expiring} 个即将到期</small></div>${ring(a.alive,a.total,"ok")}</section>
+      <section><div><label>${icon("calendar")}本日签到</label>
+        <strong>${c.done}<em> / ${c.total}</em></strong> 已完成
+        <small>${c.total ? c.total-c.done+" 个目标待完成" : "暂无签到目标"}</small></div>${ring(c.done,c.total,"blue")}</section>
+      <section><div><label>${icon("server")}对外数据接口</label>
+        <strong>${routes}</strong> 路已开启<small>127.0.0.1:${data.port}</small></div>
+        <div class="service">${icon("server")}</div></section>
     </div>
-    <div class="heading sub"><h2>插件管理</h2><span>已启用 ${active.length} / ${plugins.length}</span></div>
-    ${plugins.map(pluginCard).join("")}`;
+    <div class="heading sub"><h2>插件管理</h2><span>已启用 ${active} / ${plugins.length}</span>
+      <div class="actions">${button("import","导入插件 (.zip)","plus","blue")}</div></div>
+    ${plugins.map(pluginCard).join("") || "<section class='settings'>暂无插件，请导入 ZIP 包。</section>"}`;
 }
-function pluginCard(p, i) {
-  const {accounts, warning, done, targets} = totals([p]);
-  const info = p.id === "sk" ? p.targets.join(" · ") : p.id === "wb" ? "本机账号 · cc-switch 备份" : "示例扩展站 · "+p.schema.label;
-  const health = warning ? warning+" 即将到期" : accounts ? "正常" : "无账号";
-  const title = !p.enabled ? "停用不参与签到与异常统计" : warning ? "凭据 2026-12-19 到期 · 剩 5 天" : "";
-  return `<section class="plugin" data-id="${p.id}">
+
+function pluginCard(p,i) {
+  const status = p.todayStatus || {};
+  const data = p.externalData || {};
+  const fresh = imported === p.id && !p.enabled;
+  function badge(label, value) {
+    if (!p.enabled) return `<span class="badge">${label} 停用</span>`;
+    const waiting = value == null || (!status.lastRunAt && !status.lastLogId && !value);
+    return `<span class="badge ${waiting?"":value?"ok":"red"}">${label} ${waiting?"待检查":value?"正常":"异常"}</span>`;
+  }
+  return `<section class="plugin ${fresh?"fresh":""}" data-id="${esc(p.id)}">
     <div class="top">
-      ${arrows(i, plugins)}${logo(p.id)}
-      <div class="identity"><h3>${p.name}</h3><small>${accounts} 账号 · ${info}</small></div>
-      <div class="badges">
-        <span class="badge ${p.enabled && accounts ? warning ? "warn" : "ok" : ""}">保活 ${p.enabled ? health : "停用"}</span>
-        <span class="badge ${p.enabled && targets ? done === targets ? "ok" : "warn" : ""}">签到 ${p.enabled ? done+" / "+targets : "停用"}</span>
-      </div>
-      <div class="actions">${button("accounts","账号管理","user","",running)}${button("test",running === p ? "签到中" : "测试签到",running === p ? "spin" : "play","",running || !p.enabled || !accounts)}</div>
-      ${toggle("enabled",p.enabled,p.name+"启用")}
+      ${arrows(i,plugins)}${logo(p)}
+      <div class="identity"><h3>${esc(p.name)} <small>v${esc(p.version)}</small></h3><small>${p.accounts.length} 账号 · ${esc(p.description)}</small></div>
+      <div class="badges">${badge("保活",status.authOk)}${badge("签到",status.checkinOk)}</div>
+      <div class="actions">${button("accounts","账号管理","user")}${button("test","测试签到","play","",!p.enabled || p.capabilities && !p.capabilities.includes("checkin.run"))}</div>
+      ${toggle("enabled",p.enabled,esc(p.name)+"启用")}
     </div>
     <div class="config">
-      <label>${icon("clock")}自动签到<input type="time" data-key="schedule" value="${p.schedule}" ${running?"disabled":""}></label>
-      <label>日切<input type="time" data-key="reset" value="${p.reset}" ${running?"disabled":""}></label>
-      <div class="row gateway">${toggle("gateway",p.gateway,p.name+"只读网关")}${button("route","只读网关",p.open?"up":"down","plain")}</div>
-      <span class="hint ${p.enabled ? "warn" : ""}">${title}</span>
+      ${button("autoTime","自动签到 "+esc(p.schedule.autoTime || "未设置"),"pencil","plain")}
+      ${button("resetTime","日切点 "+esc(p.schedule.resetTime),"pencil","plain")}
+      ${data.routes?.length ? `<div class="row gateway">${toggle("gateway",data.enabled,esc(p.name)+"对外数据接口")}${button("route","对外数据接口",opened.has(p.id)?"up":"down","plain")}</div>` : ""}
+      <span class="hint blue">${fresh?"已导入，确认说明后可手动启用":""}</span>
+      ${button("readme","插件说明",null,"plain",!p.hasReadme)}
+      ${p.protected || p.isProtected ? "" : button("uninstall","卸载",null,"plain red")}
     </div>
-    ${p.open ? `<div class="route"><code>GET ${p.route}</code><span>缓存 60s · 频控 5s</span>
-      ${p.id === "sk" ? `<label>副屏展示角色绑定<select data-key="role"><option value="">未绑定</option>${p.accounts.flatMap(a=>a.roles).map(r=>`<option ${p.role===r?"selected":""}>${r}</option>`).join("")}</select></label>` : ""}</div>` : ""}
+    ${opened.has(p.id) ? routeForm(p) : ""}
   </section>`;
 }
 
+function routeForm(p) {
+  const data = p.externalData;
+  const binding = data.binding || {};
+  const roles = p.accounts.flatMap(a=>a.roles || a.meta?.roles || []);
+  return `<form class="route" data-form="binding">
+    ${data.routes.map(r=>`<code>GET ${esc(r.path || r)}</code>`).join("")}
+    <label>展示账号<select name="accountId"><option value="">未绑定</option>
+      ${p.accounts.map(a=>`<option value="${esc(accountId(a))}" ${accountId(a)===binding.accountId?"selected":""}>${esc(a.label)}</option>`).join("")}
+    </select></label>
+    <label>角色 ID<input name="roleId" list="roles-${esc(p.id)}" value="${esc(binding.roleId)}"></label>
+    <datalist id="roles-${esc(p.id)}">${roles.map(r=>`<option value="${esc(r.roleId ?? r.id ?? r)}">${esc(r.name)}</option>`).join("")}</datalist>
+    <label>缓存秒数<input type="number" min="5" max="3600" required name="cooldownSeconds" value="${data.cooldownSeconds ?? data.routes[0]?.refreshCooldownSeconds ?? 60}"></label>
+    <label>频控秒数<input type="number" min="1" max="300" required name="rateLimitSeconds" value="${data.rateLimitSeconds ?? data.routes[0]?.rateLimitWindowSeconds ?? 5}"></label>
+    <button>保存接口设置</button></form>`;
+}
 function panelTitle(title) {
   return `<div class="heading"><h2>${title}</h2>${small("close","关闭","close")}</div>`;
 }
@@ -132,323 +147,500 @@ function popup(title, body) {
   modal.innerHTML = panelTitle(title) + body;
   modal.showModal();
 }
+
+function actions(label) {
+  return `<footer>${button("close","取消")}<button class="primary">${label}</button></footer>`;
+}
+function editTime(key) {
+  const [hour,minute] = (current.schedule[key] || "00:00").split(":");
+  const options = (count,value)=>Array.from({length:count},(_,i)=>
+    `<option ${pad(i)===value?"selected":""}>${pad(i)}</option>`).join("");
+  popup(key==="autoTime"?"自动签到时间":"日切点",`<form data-form="time" data-key="${key}">
+    <p>24 小时制 · ${esc(current.schedule.timeZone)}</p><div class="row time">
+    <select name="hour" aria-label="小时">${options(24,hour)}</select> 时
+    <select name="minute" aria-label="分钟">${options(60,minute)}</select> 分</div>${actions("保存")}</form>`);
+}
+
+function authLabel(a) {
+  const status = a.auth?.status;
+  return ({alive:"正常",expiring:"即将到期",expired:"已过期",auth_required:"需登录",error:"异常"})[status] || "待验活";
+}
 function accountsPanel() {
   const p = current;
-  drawer.innerHTML = panelTitle(p.name+" · 账号管理") +
-    `<div class="row tools">${p.schema.label}${p.id === "wb" ? button("paths","配置路径","settings") : ""}
-      ${button("add","添加登录","plus","primary")}</div>
-    ${p.accounts.map((a,i)=>`<section data-account="${a.id}">
+  const mode = p.authUi?.mode;
+  drawer.innerHTML = panelTitle(esc(p.name)+" · 账号管理") +
+    `<div class="row tools">${button("verify","全部验活","shield","",!p.accounts.length)}
+      ${mode==="external_client"?button("paths","配置路径","settings"):""}
+      ${mode && mode!=="none"?button("add","添加登录","plus","primary"):""}</div>
+    ${p.accounts.map((a,i)=>`<section data-account="${esc(accountId(a))}">
       <div class="row">${arrows(i,p.accounts)}
-        <div><b>${a.name}</b><small>${a.source} · ${a.expires ? "到期 "+a.expires : p.targets.join(" / ")}</small></div>
-        <span class="badge ${a.warning?"warn":"ok"}">${a.warning?"即将到期":"正常"}</span>
+        <div><b>${esc(a.label)}</b><small>${esc(a.source)} ${esc(a.maskedSecret)} ${a.expiresAt?"· 到期 "+esc(a.expiresAt):""}</small></div>
+        <span class="badge ${a.auth?.status==="alive"?"ok":"warn"}">${esc(authLabel(a))}</span>
       </div>
-      <div class="row tools">${button("verify",a.checked?"已验活 · 再次检查":"手动验活","shield")}${button("login","重新登录")}${button("delete","删除","","plain red")}</div>
-    </section>`).join("") || "<p>暂无账号，请添加登录。</p>"}`;
+      <div class="row tools">${button("verify","手动验活","shield")}${mode && mode!=="none"?button("login","重新登录"):""}${button("delete","删除",null,"plain red")}</div>
+    </section>`).join("") || "<p>暂无账号</p>"}`;
   if (!drawer.open) drawer.showModal();
 }
-function login(action, account) {
-  editing = account;
-  const schema = current.schema;
-  let content;
-  if (schema.type === "paste") {
-    content = `<ol><li>查看 <a href="https://www.skland.com/" target="_blank" rel="noopener">森空岛官网 ↗</a>（联网打开）。</li>
-      <li>点击填入样例，或粘贴虚构的 JSON / SK_OAUTH_CRED_KEY 示例。</li>
-      <li>核对脱敏预览后确认。请使用模拟数据。</li></ol>
-      ${button("example","填入样例")}<label>${schema.fields[0].label}
-      <textarea autocomplete="off" spellcheck="false" placeholder='{"code":0,"data":{"content":"demo-example"}}'></textarea></label>
-      <p id="mask">等待输入</p>`;
-  } else if (schema.type === "paths") {
-    content = `<p>模拟自动检测 · 外部客户端只读。凭据仅内存解密、绝不落盘。</p>
-      ${schema.fields.map(f=>`<label>${f.label}<div class="row">
-        <input required id="${f.key}" type="text" autocomplete="off">
-        <label class="browse">浏览<input type="file" accept="${f.accept}" data-path="${f.key}" hidden></label>
-      </div></label>`).join("")}
-      <small>浏览器仅提供文件名，浏览后显示模拟目录。可手动填写完整路径。</small>`;
-  } else {
-    content = `<p>标准 OAuth 授权 · 离线演示</p>
-      ${button("authorize","在浏览器中打开授权页","right")}
-      <div id="oauth">等待打开模拟授权页</div>`;
-  }
-  popup(action === "paths" ? "配置路径" : (account ? "重新登录" : "添加登录")+" · "+current.name,
-    `<form id="login" data-mode="${action}">${content}<footer>${button("close","取消")}
-      <button class="primary" id="confirm" ${schema.type !== "paths" ? "disabled" : ""}>${action==="paths"?"保存路径":"确认登录"}</button></footer></form>`);
-  if (schema.type === "paths") schema.fields.forEach(f=>$("#"+f.key).value = f.value);
+function login(action,a) {
+  editing = a;
+  const ui = current.authUi;
+  const oauth = api.offline && ui.mode === "oauth";
+  const fields = (ui.fields || []).map((f,i)=>{
+    const secret = f.type?.startsWith("secret") || f.type==="password";
+    const value = secret ? "" : f.key==="alias" && a ? a.label : current.pluginConfig?.[f.key] ?? f.value ?? f.default ?? "";
+    return `<label>${esc(f.label)}<input name="${esc(f.key)}" type="${secret?"password":"text"}"
+      value="${esc(value)}" autocomplete="off" placeholder="${esc(f.placeholder)}" ${f.required?"required":""}>
+      ${api.offline && ui.mode==="external_client"?`<input type="file" data-path="${i}">`:""}</label>`;
+  }).join("");
+  popup(action==="paths"?"配置路径":esc(ui.title || (a?"重新登录":"添加登录")),`<form data-form="${action==="paths"?"paths":"login"}">
+    <ol>${(ui.steps||[]).map(t=>`<li>${esc(t)}</li>`).join("")}</ol>
+    ${(ui.links||[]).filter(l=>/^https?:\/\//i.test(l.url)).map(l=>`<a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.label)} ↗</a>`).join(" ")}
+    ${api.offline && ui.mode==="paste"?button("example","填入样例"):""}${fields}
+    ${oauth?`<div id="oauth">${button("authorize","在浏览器中打开授权页")}</div>`:""}
+    ${actions(action==="paths"?"保存路径":"确认登录")}</form>`);
+  if (oauth) $("#modal .primary").disabled = true;
 }
-function maskSample(input) {
-  const raw = input.value.trim();
-  let value;
-  try {
-    const sample = JSON.parse(raw);
-    if (sample?.code === 0) value = sample.data?.content;
-    else value = sample?.SK_OAUTH_CRED_KEY;
-  } catch {
-    value = raw.match(/\bSK_OAUTH_CRED_KEY\s*[:=]\s*["']?([^;\s"']+)/)?.[1];
-  }
-  const valid = typeof value === "string" && value.trim().length >= 4;
-  $("#confirm").disabled = !valid;
-  $("#mask").textContent = valid ? "已识别 · "+value.trim()[0]+"••••••"+value.trim().slice(-1) :
-    "请检查示例格式";
-  if (valid) input.value = $("#mask").textContent.split(" · ")[1];
-}
-function saveLogin(form) {
-  const p = current;
-  if (p.schema.type === "paths") {
-    const fields = p.schema.fields;
-    const values = fields.map(f=>$("#"+f.key).value.trim());
-    if (!/\.exe$/i.test(values[0]) || !/\.(db|json)$/i.test(values[1])) {
-      $("form small").textContent = "请填写 .exe 程序和 .db 或 .json 配置文件路径";
-      return;
-    }
-    fields.forEach((f,i)=>f.value = values[i]);
-  }
-  if (form.dataset.mode !== "paths") {
-    const a = editing || { id: ++serial, name: "新账号 "+serial, source: p.schema.label };
-    if (!editing) {
-      if (p.id === "sk") a.roles = [a.name+" · 官服"];
-      p.accounts.push(a);
-    }
-    if (p.id === "wb") a.expires = "2027-03-14";
-    a.warning = false;
-    a.checked = true;
-  }
-  modal.close();
-  accountsPanel();
-  render();
-  flash(form.dataset.mode === "paths" ? "模拟路径已保存" : "模拟登录成功");
-}
-function notify(entry, title, body) {
-  $("aside").innerHTML = `<div class="notice">${small("dismiss","关闭通知","close")}
-    <button data-action="detail" data-log="${entry.id}">
-      <small>Agent Checkin Hub · ${entry.time}</small>
-      <h3 class="${entry.bad?"warn":"ok"}">${icon(entry.bad?"bell":"check")}${title}</h3>
-      ${body}<small>查看日志详情 →</small>
-    </button></div>`;
-}
-async function run(list) {
-  const results = [];
-  for (const p of list) {
-    running = p;
-    if (page === 0) render();
-    flash(p.name+" · 正在检查登录态并签到…");
-    await new Promise(resolve=>setTimeout(resolve,1050));
-    const accounts = snapshot(p);
-    const previous = logs.find(l=>l.day===businessDay(p) && l.plugin===p.id);
-    for (const a of accounts) {
-      const last = previous?.accounts.find(item=>item.id===a.id);
-      a.items.forEach((item,i)=>item.cached = !!last?.items[i].done);
-    }
-    const attempts = !accounts.length ? ["缺少账号，任务跳过"] :
-      accounts.every(a=>a.items.every(item=>item.cached)) ? ["命中当日日志，跳过重复提交"] : ["首次请求 · 200 OK"];
-    const time = new Date(Date.UTC(2026,11,14,14,30,logs.filter(l=>l.type==="手动签到").length*2));
-    results.push(record(p,today,time.toISOString().slice(11,19),"手动签到",accounts,attempts,businessDay(p)));
-    flash(p.name+(accounts.length ? " · 签到完成" : " · 缺少账号"));
-    if (page !== 2) render();
-    await new Promise(resolve=>setTimeout(resolve,550));
-  }
-  running = null;
-  if (page === 0) render();
-  const issue = results.find(l=>l.bad);
-  const {done,targets} = totals(list);
-  notify(issue || results[0],issue?"签到结束 · 存在异常":"签到结束 · 全部正常",
-    `${list.length} 个插件 · 已完成 ${done} / ${targets} 个目标${issue?" · 请检查 "+issue.name+" 账号":""}`);
-}
-function stats(day) {
-  const seen = new Set();
-  const accounts = [];
-  for (const log of logs) {
-    if (log.day !== day || seen.has(log.plugin)) continue;
-    seen.add(log.plugin);
-    accounts.push(...log.accounts);
-  }
-  const items = accounts.flatMap(a=>a.items);
-  const score = items.length ? Math.round(items.filter(i=>i.done).length/items.length*100) : null;
-  const health = accounts.length ? Math.round(accounts.filter(a=>a.health==="正常").length/accounts.length*100) : null;
-  return { day, score, health, hint: day+(score===null?" · 未启用":` · 签到 ${score}% · 保活 ${health}%`) };
-}
+
 function charts() {
-  const history = days.map(stats);
-  const trend = history.slice(-14);
-  const x = i => 45+i*40;
-  const y = value => 162-value*1.4;
-  const line = (key,color)=>`<g stroke="${color}" fill="var(--card)" stroke-width="2.5">
-    <polyline fill="none" points="${trend.map((d,i)=>x(i)+","+y(d[key])).join(" ")}" />
-    ${trend.map((d,i)=>`<circle cx="${x(i)}" cy="${y(d[key])}" r="3.5"/>`).join("")}</g>`;
-  return `<div class="charts"><section><h3>签到与保活 · 近 30 天</h3>
+  const {calendar,series} = stats;
+  const columns = days>70 ? 14 : 7;
+  const height = Math.min(50,196/Math.ceil(days/columns));
+  const width = 350/columns;
+  const step = 520/Math.max(1,series.length);
+  const x = i=>45+(i+0.5)*step;
+  const y = v=>162-v*1.4;
+  const percent = v=>v==null?"—":Math.round(v)+"%";
+  const hint = d=>esc(d.date+" · 签到 "+percent(d.checkinRate)+" · 保活 "+percent(d.authRate));
+  const keys = ["checkinRate","authRate"];
+  function line(key) {
+    const color = key==="authRate"?"var(--ok)":"var(--accent)";
+    const path = series.map((d,i)=>{
+      if (d[key]==null) return "";
+      return (series[i-1]?.[key]==null?"M":"L")+x(i)+" "+y(d[key]);
+    }).join(" ");
+    return `<g stroke="${color}" opacity="${key===metric?1:0.23}" stroke-width="${key===metric?2.8:2}">
+      <path d="${path}" fill="none"/>
+      ${series.map((d,i)=>d[key]==null?"":`<circle cx="${x(i)}" cy="${y(d[key])}" r="${days>30?0.8:2.7}" fill="var(--card)"/>`).join("")}</g>`;
+  }
+  return `<div class="charts"><section><h3>签到与保活日历</h3>
     <svg viewBox="0 0 350 196" class="plot" aria-label="签到与保活日历">
-      ${history.map(({day,score,health,hint},i)=>{
-        const color = score===null?"#8895a8":score===0?"#c7493a":score+health===200?"#188467":"#b66a09";
-        return `<g transform="translate(${i%7*50},${Math.floor(i/7)*39})" data-hint="${hint}" data-date="${day}" tabindex="0" role="button">
-          <rect width="44" height="33" rx="6" fill="${color}"/><text x="22" y="21" fill="white" text-anchor="middle">${day.slice(8)==="01"?"12/1":day.slice(8)}</text></g>`;
+      ${calendar.map((d,i)=>{
+        const color = {ok:"#158364",partial:"#ad6208",failed:"#c44138",empty:"#8994a7"}[d.status];
+        return `<g transform="translate(${i%columns*width},${Math.floor(i/columns)*height})" data-hint="${hint(d)}" data-date="${esc(d.date)}" tabindex="0" role="button" aria-label="${hint(d)}">
+          <rect width="${width-4}" height="${Math.min(height-4,46)}" rx="5" fill="${color}"/>
+          ${days>30?"":`<text x="${width/2-2}" y="${Math.min(height/2+2,27)}" fill="white" text-anchor="middle">${esc(d.date.slice(5))}</text>`}</g>`;
       }).join("")}</svg>
-      <div class="legend"><span class="ok">● 全过</span><span class="warn">● 部分异常</span><span class="red">● 失败</span>● 未启用</div></section>
-    <section><h3>每日最终结果 · 近 14 天</h3>
+    <div class="legend"><span class="ok">● 全过</span><span class="warn">● 部分异常</span><span class="red">● 失败</span>● 无记录</div></section>
+    <section><h3>每日最终结果</h3>
       <svg viewBox="0 0 590 196" class="plot" aria-label="签到成功率与保活健康度">
         ${[0,25,50,75,100].map(v=>`<path d="M45 ${y(v)}H565" stroke="var(--line)"/><text y="${y(v)+4}">${v}%</text>`).join("")}
-        ${line("score","var(--accent)")}${line("health","var(--ok)")}
-        ${trend.map((d,i)=>`<text text-anchor="middle" x="${x(i)}" y="186">${d.day.slice(-2)}</text>
-          <rect x="${x(i)-18}" width="36" height="190" fill="transparent" tabindex="0" data-hint="${d.hint}"/>`).join("")}
-      </svg><div class="legend"><span class="blue">● 签到成功率</span><span class="ok">● 保活健康度</span></div>
+        ${line(keys.find(k=>k!==metric))}${line(metric)}
+        ${series.map((d,i)=>`${i%Math.ceil(days/10)===0?`<text text-anchor="middle" x="${x(i)}" y="186">${esc(d.date.slice(5))}</text>`:""}
+          <rect x="${x(i)-step/2}" width="${step}" height="190" fill="transparent" tabindex="0" data-hint="${hint(d)}"/>`).join("")}
+      </svg><div class="segment">${keys.map((key,i)=>`<button data-action="${key}" class="${i?"ok":"blue"}" aria-pressed="${metric===key}">● ${i?"保活健康度":"签到成功率"}</button>`).join("")}</div>
     </section></div>`;
 }
 
 function details(log) {
-  const rows = log.accounts;
+  const rows = log.accounts || [];
+  const json = value=>`<pre>${esc(JSON.stringify(value,null,2))}</pre>`;
+  const labels = {claimed:"签到成功",already_signed:"已签到",skipped_done_today:"今日已完成，跳过提交",failed:"签到失败",unconfirmed:"待确认",auth_required:"需登录"};
   return `<div class="details">
-    <div><b>账号保活</b>${rows.map(a=>`<p>${a.name} · ${a.health}</p>`).join("")||"暂无账号"}</div>
-    <div><b>业务日签到 · ${log.day}</b>${rows.map(a=>a.items.map(t=>`<p>${a.name} / ${t.name} · ${t.cached?"本次跳过，当日日志已完成":t.done?"本次成功，已记入当日日志":"本次 403，当日无成功记录"}</p>`).join("")).join("")}</div>
-    <div><b>业务详情</b>${rows.map(a=>a.items.map(t=>`<p>${a.name} / ${t.name} · ${t.done?t.reward:"未领取"}</p>`).join("")).join("")}</div>
-    <div><b>重试轨迹</b>${log.attempts.map(t=>`<p>${t}</p>`).join("")}</div></div>`;
+    <div><b>账号保活</b>${rows.map(a=>`<p>${esc(a.label)} · ${esc(authLabel(a))} ${esc(a.auth?.message)}</p>`).join("")||"暂无账号"}</div>
+    <div><b>本日签到 · ${esc(log.businessDate)}</b>${rows.flatMap(a=>(a.targets||[]).map(t=>`<p>${esc(a.label)} / ${esc(t.name)} · ${esc(labels[t.status] || t.status)} ${esc(t.message)}</p>${t.details?json(t.details):""}`)).join("")}</div>
+    <div><b>业务详情</b>${json(log.details)}</div>
+    <div><b>重试轨迹</b>${json(log.attempts)}</div></div>`;
 }
 function archive() {
-  const list = logs.filter(l=>(!filters.plugin || filters.plugin===l.plugin) &&
-    (!filters.date || filters.date===l.date) && (!filters.status || (filters.status==="bad")===l.bad));
-  return `<h1>日志与统计</h1>${charts()}<section class="archive">
-    <div class="heading"><h2>日志归档</h2><span>${list.length} 条</span>
+  const {items,total,page:position,totalPages} = archivePage;
+  return `<div class="heading"><h1>日志与统计</h1>
+    <form class="actions" data-form="range"><label>近 <input name="days" type="number" value="${days}" required min="7" max="120"> 天</label><button>应用</button></form></div>
+    ${charts()}<section class="archive">
+    <div class="heading"><h2>日志归档</h2><span>${total} 条</span>
     <div class="actions">
-      <select data-filter="plugin" aria-label="插件"><option value="">全部插件</option>${plugins.map(p=>`<option value="${p.id}">${p.name}</option>`).join("")}</select>
-      <select data-filter="status" aria-label="状态"><option value="">全部状态</option><option value="bad">异常</option><option value="good">正常</option></select>
+      <select data-filter="plugin" aria-label="插件"><option value="">全部插件</option>${plugins.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")}</select>
+      <select data-filter="status" aria-label="状态"><option value="">全部状态</option><option value="anomaly">异常</option><option value="ok">正常</option></select>
       <input type="date" aria-label="日期" data-filter="date">${button("reset","重置")}</div></div>
-    ${list.map(l=>`<button class="log" data-log="${l.id}" data-action="expand" aria-expanded="${selected===l.id}">
-        <span>${l.date} ${l.time}</span><b>${l.name}</b><span>${l.type}</span>
-        <span class="${l.bad?"red":"ok"}">${l.bad?"异常":"正常"}</span>${icon(selected===l.id?"up":"down")}</button>
-        ${selected===l.id?details(l):""}`).join("") || "<p>没有匹配的记录</p>"}</section>`;
+    ${items.map(l=>{
+      const open = selected===String(l.id);
+      return `<button class="log" data-log="${esc(l.id)}" data-action="expand" aria-expanded="${open}">
+        <span>${esc(new Date(l.runAt).toLocaleString("zh-CN",{hour12:false}))}</span><b>${esc(l.pluginName || l.pluginId)}</b>
+        <span>${esc(({manual:"手动签到",auto:"自动签到",scheduled:"定时签到",startup:"开机签到"})[l.trigger] || l.trigger)}</span>
+        <span class="${l.isAnomaly?"red":"ok"}">${l.isAnomaly?"异常":"正常"}</span>${icon(open?"up":"down")}</button>
+        ${open?details(l):""}`;
+    }).join("") || "<p>没有匹配的记录</p>"}
+    <footer><select data-filter="pageSize" aria-label="单页条数">${[20,50,100].map(n=>`<option value="${n}">${n} 条/页</option>`).join("")}</select>
+      ${button("prev","上一页",null,"",position<=1)} 第 ${position} / ${Math.max(1,totalPages)} 页 ${button("next","下一页",null,"",position>=totalPages)}</footer></section>`;
 }
+
 function system() {
+  const timing = [
+    ["bootDelayMinutes","开机延迟","分钟",0,1440,"开机后等多久再签到。调大可等网络就绪，调小能更早开始。"],
+    ["globalRateLimitSeconds","全局请求间隔","秒",1,300,"两次请求之间至少等多久。调大可减少请求过密，调小能更快跑完一轮。"],
+    ["requestTimeoutSeconds","请求超时","秒",1,600,"单次请求最多等多久。调大能容忍慢网络，调小可更快结束卡住的请求。"]
+  ];
   return `<h1>系统设置</h1><section class="settings"><h3>本机服务</h3>
-    <p>管理端口 <code>127.0.0.1:37211</code></p>
-    <p>只读数据网关 <code>127.0.0.1:37212</code></p>
-    <small>迁移时可沿用旧端口 37210</small></section>
-    <form id="settings"><section class="settings"><h3>调度与请求</h3>
-      ${settings.map(s=>`<label>${s.label}<input type="number" required min="${s.min}" max="1440" name="${s.key}" value="${s.value}">${s.unit}</label>`).join("")}
+    <small>仅监听 127.0.0.1，端口可选范围 1024–65535。管理界面更换端口后会自动跳转。</small>
+    ${["admin","data"].map((target,i)=>`<form data-form="port" data-target="${target}" class="row">
+      <label>${i?"对外数据端口":"管理界面端口"}：<input type="number" name="port" required min="1024" max="65535" value="${settings[target+"Port"]}"></label>
+      <button>保存</button>${button("default","恢复默认")}<small>默认 ${37211+i}</small></form>`).join("")}
+    </section><form data-form="settings"><section class="settings"><h3>调度与请求</h3>
+      <small>这些设置决定所有插件何时开始、请求发多快、遇到慢响应等多久。</small>
+      ${timing.map(([key,label,unit,min,max,help])=>`<label>${label}<input type="number" required min="${min}" max="${max}" name="${key}" value="${settings[key]}">${unit}</label><small>${help}</small>`).join("")}
       <footer><button class="primary">保存设置</button></footer></section></form>
-    <section class="settings"><h3>目录分层 · 只读</h3>
-      <p>部署目录 <code>D:\\Apps\\AgentCheckin\\</code> 程序与插件</p>
-      <p>用户目录 <code>%LocalAppData%\\AgentCheckin\\</code> 配置与日志</p></section>`;
+    <section class="settings"><h3>目录分层</h3>
+      ${["deploy","data"].map((target,i)=>`<div class="row folder"><div><b>${i?"运行数据与凭据目录":"常驻部署目录"}</b>
+      <code>${esc(settings[target+"Dir"])}</code>
+      <small>${i?"运行配置、SQLite 日志和 DPAPI 加密凭据与源码分开存放，建议使用全英文路径。":"存放托盘程序、后台服务、控制台和已安装插件。"}</small></div>
+      ${button(target,"在资源管理器打开","right")}</div>`).join("")}</section>`;
 }
+
+function importBox() {
+  popup("导入插件 (.zip)",`<label class="drop">${icon("plus")}点击选择文件或拖入 .zip
+    <input id="zip" type="file" accept=".zip"></label>
+    <small>${api.offline?"离线模拟使用文件名作为插件 ID，重复选择可演示覆盖。":"包内需包含 plugin.json 和入口文件，最大 20 MB。"}</small>
+    <footer>${api.offline?button("sample","使用示例包模拟导入"):""}${button("close","取消")}</footer>`);
+}
+async function upload(file, overwrite=false) {
+  if (!file || !/\.zip$/i.test(file.name)) return flash("请选择 .zip 文件");
+  if (!api.offline && file.size>20*1024*1024) return flash("插件包超过 20 MB");
+  pendingZip = file;
+  popup("导入插件",`<p>${esc(file.name)}</p><p id="progress" role="status">读取 ZIP…</p>`);
+  let result;
+  try {
+    await file.slice(0,4).arrayBuffer();
+    await new Promise(resolve=>setTimeout(resolve,250));
+    $("#progress").textContent = "已读取 ZIP · 正在校验 plugin.json 与图标…";
+    result = await request("/plugins/import"+(overwrite?"?overwrite=1":""),"POST",file);
+  } catch (error) {
+    if (error.status===409 && !overwrite && error.info?.pluginId) {
+      const {pluginId,existingVersion,incomingVersion} = error.info;
+      return popup("发现同 ID 插件",`<p>${esc(pluginId)} · ${esc(existingVersion)} → ${esc(incomingVersion)}</p>
+        <p>覆盖升级（保留已有账号与配置）</p><small>升级后插件停用，确认说明后可手动启用。</small><footer>${button("close","取消")}${button("overwrite","确认覆盖升级",null,"primary")}</footer>`);
+    }
+    importBox();
+    throw error;
+  }
+  modal.close();
+  imported = result.plugin.id;
+  try {
+    if (result.plugin.enabled) await request(base(result.plugin),"PATCH",{enabled:false});
+  } finally {
+    await refresh();
+  }
+  const card = [...document.querySelectorAll(".plugin")].find(node=>node.dataset.id===imported);
+  card?.scrollIntoView({block:"center"});
+  flash("已导入，确认说明后可手动启用");
+}
+function notify(entry,bad,title,body) {
+  $("aside").innerHTML = `<div class="notice ${bad?"danger":""}">${small("dismiss","关闭通知","close")}
+    <button data-action="detail" data-log="${esc(entry?.id)}">
+      <small>Agent Checkin Hub · ${entry?esc(entry.pluginName):"通知预览"}</small>
+      <h3 class="${bad?"red":"ok"}">${icon(bad?"bell":"check")}${esc(title)}</h3>
+      ${esc(body)}<small>${entry?"查看日志详情":"查看日志归档"} →</small>
+    </button></div>`;
+}
+function logs(query) {
+  return request("/logs?"+new URLSearchParams(query));
+}
+async function showLog(id) {
+  $("aside").replaceChildren();
+  const query = {plugin:"",status:"",date:"",pageSize:filters.pageSize,page:1};
+  let result = await logs(query);
+  while (id && !result.items.some(l=>String(l.id)===id) && query.page<result.totalPages) {
+    query.page++;
+    result = await logs(query);
+  }
+  stats = await request("/stats?days="+days);
+  archivePage = result;
+  filters = query;
+  selected = id;
+  page = 1;
+  render();
+  $(".details")?.scrollIntoView({block:"center"});
+  if (id && !$(".details")) flash("日志已不存在");
+}
+async function checkin(p) {
+  const control = p ? document.querySelector(`[data-id="${CSS.escape(p.id)}"] [data-action=test]`) : $("[data-action=all]");
+  control.textContent = "正在签到…";
+  flash("正在检查登录态并签到…");
+  let batch;
+  try {
+    batch = await request(p?base(p)+"/checkin":"/checkin/all","POST",{});
+    await refresh();
+  } finally {
+    if (control.isConnected) render();
+  }
+  const matches = batch.results || [batch.result];
+  const entry = matches.find(l=>l?.isAnomaly) || matches[0];
+  if (!entry) return flash("签到请求已结束，请查看日志归档");
+  notify(entry,entry.isAnomaly,entry.isAnomaly?"签到结束 · 存在异常":"签到结束 · 全部正常",
+    "本日签到 "+summary.checkinSummary.done+" / "+summary.checkinSummary.total+" 个目标已完成");
+}
+
 function render() {
   $("nav").innerHTML = tabs.map((t,i)=>button("tab"+i,t,["grid","chart","settings"][i],page===i?"active":"")).join("");
   main.innerHTML = [overview,archive,system][page]();
   document.querySelectorAll("[data-filter]").forEach(el=>el.value=filters[el.dataset.filter]);
   $("#tip").hidden = true;
 }
-function theme() {
-  const dark = document.body.classList.contains("dark");
-  $("#theme").innerHTML = icon(dark?"sun":"moon");
-  $("#theme").title = dark?"切换浅色":"切换深色";
+function applyTheme(value) {
+  $("#theme").value = value;
+  document.body.classList.toggle("dark",value==="dark" || (value==="system" && systemDark.matches));
+  try { localStorage.setItem("theme",value); } catch {}
 }
-document.addEventListener("click", event=>{
-  const el = event.target.closest("[data-action],[data-date]");
-  if (!el) return;
-  const action = el.dataset.action;
-  const p = plugins.find(item=>item.id===el.closest("[data-id]")?.dataset.id);
-  const account = current?.accounts.find(a=>a.id===Number(el.closest("[data-account]")?.dataset.account));
-  if (el.dataset.date) {
-    filters.date = el.dataset.date;
-    render();
-    $(".archive").scrollIntoView({block:"start"});
+systemDark.addEventListener("change",()=>applyTheme($("#theme").value));
+
+async function refresh() {
+  [summary,plugins,settings] = await Promise.all([request("/overview"),request("/plugins"),request("/settings")]);
+  current = plugins.find(p=>p.id===current?.id);
+  applyTheme(settings.theme || "system");
+  $(".dot").textContent = api.offline?"离线预览模式":"本机运行中";
+  $(".dot").classList.toggle("offline",api.offline);
+  $("#theme").disabled = false;
+  if (drawer.open && current) accountsPanel();
+  render();
+}
+async function historyPage(query) {
+  const result = await logs(query);
+  filters = query;
+  archivePage = result;
+  selected = null;
+  render();
+}
+async function patch(p,body) {
+  await request(base(p),"PATCH",body);
+  await refresh();
+  flash("设置已保存");
+}
+async function saveSettings(body,target) {
+  const result = target ? await request("/settings/reset-port","POST",{target}) : await request("/settings","PATCH",body);
+  const next = result.settings || result;
+  if (!api.offline && next.adminPort && next.adminPort!==settings.adminPort) {
+    const origin = "http://127.0.0.1:"+next.adminPort;
+    const url = new URL(result.redirectUrl || origin);
+    if (url.origin !== origin) throw new Error("端口已更新，请从托盘重新打开");
+    flash("端口已保存，正在跳转…");
+    setTimeout(()=>location.replace(url),200);
     return;
   }
-  if (action.startsWith("tab")) {
-    page = Number(action.at(-1));
-    return render();
+  settings = next;
+  if (body?.theme) applyTheme(body.theme);
+  const portTarget = target || (body?.adminPort ? "admin" : body?.dataPort ? "data" : null);
+  if (portTarget) {
+    const input = document.querySelector(`[data-target="${portTarget}"] [name=port]`);
+    input.value = settings[portTarget+"Port"];
   }
-  switch (action) {
-    case "theme": document.body.classList.toggle("dark"); return theme();
+  flash(api.offline?"已保存至本次预览":"设置已保存");
+}
+
+async function click(el) {
+  const action = el.dataset.action;
+  const p = plugins.find(item=>item.id===el.closest("[data-id]")?.dataset.id);
+  const a = current?.accounts.find(item=>accountId(item)===el.closest("[data-account]")?.dataset.account);
+  if (el.dataset.date) {
+    await historyPage({...filters,date:el.dataset.date,page:1});
+    return $(".archive").scrollIntoView();
+  }
+  if (action.startsWith("tab")) {
+    const next = Number(action.at(-1));
+    if (next===1) [stats,archivePage] = await Promise.all([request("/stats?days="+days),logs(filters)]);
+    page = next;
+    return refresh();
+  }
+  switch(action) {
     case "close": return el.closest("dialog").close();
-    case "preview": return popup("预览左下角弹窗",`<p>选择 Windows 汇总通知样式</p><footer>${button("good","全部正常","check","ok")}${button("bad","存在异常","bell","warn")}</footer>`);
+    case "preview": return popup("预览左下角弹窗",`<p>选择 Windows 汇总通知样式</p><footer>${button("good","全部正常","check","ok")}${button("bad","存在异常","bell","red")}</footer>`);
     case "good":
+    case "bad": {
+      const bad = action==="bad";
+      const result = await logs({status:bad?"anomaly":"ok",page:1,pageSize:20});
       modal.close();
-      return notify(previewGood,"全部正常","2 个插件 · 保活正常 · 4 / 4 个目标已完成");
-    case "bad":
-      modal.close();
-      return notify(previewBad,"存在异常","3 / 4 个目标已完成 · WorkBuddy 备份账号 403");
-    case "dismiss": $("aside").replaceChildren(); return;
-    case "detail":
-      $("aside").replaceChildren();
-      page = 1;
-      filters = {plugin:"",date:"",status:""};
-      selected = Number(el.dataset.log);
-      render();
-      return $(".details").scrollIntoView({block:"center"});
-    case "expand": selected = selected===Number(el.dataset.log)?null:Number(el.dataset.log); break;
-    case "reset": filters = {plugin:"",date:"",status:""}; selected = null; break;
-    case "all": return run(plugins.filter(item=>item.enabled));
-    case "test": return run([p]);
-    case "route": p.open = !p.open; break;
-    case "gateway":
-    case "enabled": p[action] = !p[action]; break;
+      return notify(result.items[0],bad,bad?"存在异常":"全部正常",bad?"请查看保活与签到异常详情":"账号保活与签到均正常");
+    }
+    case "dismiss": return $("aside").replaceChildren();
+    case "detail": return showLog(el.dataset.log);
+    case "expand": selected = selected===el.dataset.log?null:el.dataset.log; break;
+    case "reset": return historyPage({...filters,plugin:"",status:"",date:"",page:1});
+    case "prev":
+    case "next":
+      await historyPage({...filters,page:filters.page+(action==="prev"?-1:1)});
+      return $(".archive").scrollIntoView();
+    case "authRate":
+    case "checkinRate": metric = action; break;
+    case "all": return checkin();
+    case "test": return checkin(p);
+    case "route":
+      if (opened.has(p.id)) opened.delete(p.id);
+      else opened.add(p.id);
+      break;
+    case "gateway": return patch(p,{externalData:{enabled:!p.externalData.enabled}});
+    case "enabled":
+      await patch(p,{enabled:!p.enabled});
+      if (imported===p.id) imported = null;
+      return;
     case "up":
     case "down": {
-      const list = account ? current.accounts : plugins;
-      const i = list.indexOf(account||p);
+      const list = a?current.accounts:plugins;
+      const ids = list.map(item=>a?accountId(item):item.id);
+      const i = list.indexOf(a||p);
       const j = i+(action==="up"?-1:1);
-      [list[i],list[j]] = [list[j],list[i]];
-      if (account) accountsPanel();
-      break;
+      [ids[i],ids[j]] = [ids[j],ids[i]];
+      if (a) await request(base(current)+"/accounts/order","PUT",{accountIds:ids});
+      else await request("/plugins/order","PUT",{ids});
+      return refresh();
     }
-    case "accounts": current = p; return accountsPanel();
+    case "accounts": {
+      const list = await request(base(p)+"/accounts");
+      p.accounts = list.accounts || list;
+      current = p;
+      return accountsPanel();
+    }
+    case "autoTime":
+    case "resetTime": current = p; return editTime(action);
     case "add":
     case "paths":
-    case "login": return login(action,account);
-    case "verify":
-      account.checked = true;
-      accountsPanel();
-      return flash(account.name+" · 验活通过"+(account.warning?"，凭据即将到期":""));
-    case "delete":
-      editing = account;
-      return popup("删除账号",`<p>确定移除「${account.name}」？历史日志将保留。</p><footer>${button("close","取消")}${button("remove","确认删除","","red")}</footer>`);
-    case "remove":
-      current.accounts = current.accounts.filter(a=>a!==editing);
-      if (editing.roles?.includes(current.role)) current.role = "";
-      modal.close();
-      accountsPanel();
-      break;
-    case "example":
-      $("textarea").value = JSON.stringify({code:0,data:{content:"demo-example-1234"}});
-      return maskSample($("textarea"));
-    case "authorize": {
-      el.disabled = true;
-      $("#oauth").innerHTML = "<h3>Bilibili · 模拟授权页</h3><p>请求获取示例用户的签到授权</p>"+button("allow","允许授权","","primary");
-      return;
+    case "login": return login(action,a);
+    case "verify": {
+      const result = await request(base(current)+"/accounts/verify","POST",a?{accountId:accountId(a)}:{});
+      await refresh();
+      return flash(result.authOk?"验活通过":"登录态异常，请重新登录");
     }
+    case "delete":
+      editing = a;
+      return popup("删除账号",`<p>确定移除「${esc(a.label)}」及托管凭据？</p><footer>${button("close","取消")}${button("remove","确认删除",null,"red")}</footer>`);
+    case "remove":
+      await request(base(current)+"/accounts/"+encodeURIComponent(accountId(editing)),"DELETE");
+      modal.close();
+      return refresh();
+    case "readme": {
+      const result = await request(base(p)+"/readme");
+      return popup(esc(p.name)+" · 插件说明",`<pre>${esc(result.markdown)}</pre>`);
+    }
+    case "uninstall":
+      current = p;
+      return popup("卸载插件",`<p>确定卸载「${esc(p.name)}」？保留账号与配置。</p><footer>${button("close","取消")}${button("confirmUninstall","确认卸载",null,"red")}</footer>`);
+    case "confirmUninstall":
+      await request(base(current),"DELETE");
+      modal.close();
+      return refresh();
+    case "example":
+      $('#modal input[type=password]').value = "demo-example";
+      return flash("已填入模拟登录信息");
+    case "authorize":
+      $("#oauth").innerHTML = "<p>模拟授权页 · 请求获取示例账号的签到授权</p>"+button("allow","允许授权");
+      return;
     case "allow":
       $("#oauth").textContent = "已授权 · 正在轮询结果…";
-      poll = setTimeout(()=>{
-        $("#oauth").textContent = "授权成功 · 示例用户";
-        $("#confirm").disabled = false;
-      },1000);
+      await new Promise(resolve=>setTimeout(resolve,500));
+      $("#oauth").textContent = "授权成功";
+      $("#modal .primary").disabled = false;
       return;
+    case "default": return saveSettings(null,el.closest("form").dataset.target);
+    case "deploy":
+    case "data":
+      if (api.offline) return flash("离线预览模式 · 连接本机服务后可打开目录");
+      await request("/system/open-dir","POST",{target:action});
+      return flash("已请求打开目录");
+    case "import": return importBox();
+    case "sample": return upload(new File([],"example.zip"));
+    case "overwrite": return upload(pendingZip,true);
   }
   render();
-});
-modal.addEventListener("close",()=>{ clearTimeout(poll); modal.replaceChildren(); });
-drawer.addEventListener("close",()=>document.body.append(flashNode));
-document.addEventListener("input",e=>{
-  if (e.target.matches("textarea")) maskSample(e.target);
-});
-document.addEventListener("change",e=>{
-  const el = e.target;
-  const {path, key, filter} = el.dataset;
-  if (path && el.files.length) $("#"+path).value = "D:\\Demo\\"+el.files[0].name;
-  if (filter) {
-    filters[filter] = el.value;
-    selected = null;
-    render();
+}
+
+async function submit(form) {
+  const fields = Object.fromEntries(new FormData(form));
+  switch(form.dataset.form) {
+    case "range":
+      stats = await request("/stats?days="+Number(fields.days));
+      days = Number(fields.days);
+      return render();
+    case "settings":
+      return saveSettings(Object.fromEntries(Object.entries(fields).map(([key,v])=>[key,Number(v)])));
+    case "port": return saveSettings({[form.dataset.target+"Port"]:Number(fields.port)});
+    case "binding": {
+      const p = plugins.find(item=>item.id===form.closest("[data-id]").dataset.id);
+      const {accountId,roleId,cooldownSeconds,rateLimitSeconds} = fields;
+      const binding = accountId || roleId ? {
+        accountId:accountId || null, roleId:roleId || null,
+        roleLabel:roleId===p.externalData.binding?.roleId ? p.externalData.binding.roleLabel : roleId || null
+      } : null;
+      return patch(p,{externalData:{binding,cooldownSeconds:Number(cooldownSeconds),rateLimitSeconds:Number(rateLimitSeconds)}});
+    }
+    case "time":
+      await request(base(current),"PATCH",{schedule:{[form.dataset.key]:fields.hour+":"+fields.minute}});
+      break;
+    case "paths":
+      await request(base(current),"PATCH",{pluginConfig:{...current.pluginConfig,...fields}});
+      break;
+    case "login":
+      if (editing) fields.accountId = accountId(editing);
+      await request(base(current)+"/accounts/configure","POST",fields);
+      break;
   }
-  if (key) {
-    const p = plugins.find(item=>item.id===el.closest("[data-id]").dataset.id);
-    if (el.value || key==="role") p[key] = el.value;
-    else el.value = p[key];
-    flash("设置已更新");
-    if (key==="reset") render();
+  modal.close();
+  await refresh();
+  flash("已保存");
+}
+
+async function perform(task) {
+  if (busy) return;
+  busy = true;
+  document.body.setAttribute("aria-busy","true");
+  try {
+    await task();
+  } catch (error) {
+    if (error.offline && !api.offline) {
+      modal.close();
+      drawer.close();
+      $("aside").replaceChildren();
+      api.preview($("#theme").value);
+      page = 0;
+      await refresh();
+    }
+    $("#theme").value = settings?.theme || "system";
+    if (!settings) main.textContent = "连接失败，请从托盘重新打开控制台。";
+    flash(error.message);
+  } finally {
+    busy = false;
+    document.body.removeAttribute("aria-busy");
   }
+}
+document.addEventListener("click",event=>{
+  const el = event.target.closest("[data-action],[data-date]");
+  if (el) perform(()=>click(el));
 });
-document.addEventListener("submit",e=>{
-  e.preventDefault();
-  if (e.target.id === "login") return saveLogin(e.target);
-  settings.forEach(s=>s.value = Number(e.target.elements[s.key].value));
-  flash("已保存至本次预览");
+document.addEventListener("submit",event=>{
+  event.preventDefault();
+  perform(()=>submit(event.target));
 });
+document.addEventListener("change",event=>{
+  const el = event.target;
+  const {filter,path} = el.dataset;
+  if (el.id==="theme") return perform(()=>saveSettings({theme:el.value}));
+  if (el.id==="zip") return perform(()=>upload(el.files[0]));
+  if (path && el.files.length) el.previousElementSibling.value = "D:\\Demo\\"+el.files[0].name;
+  if (filter) perform(()=>historyPage({...filters,[filter]:filter==="pageSize"?Number(el.value):el.value,page:1}));
+});
+for (const event of ["dragover","dragleave","drop"]) {
+  document.addEventListener(event,e=>{
+    e.preventDefault();
+    const drop = $(".drop");
+    if (!drop) return;
+    drop.classList.toggle("drag",event==="dragover");
+    if (event==="drop") perform(()=>upload(e.dataTransfer.files[0]));
+  });
+}
+for (const dialog of [modal,drawer]) {
+  dialog.addEventListener("cancel",e=>{ if (busy) e.preventDefault(); });
+  dialog.addEventListener("close",()=>{
+    if (dialog.open) return;
+    if (dialog.contains(flashNode)) document.body.append(flashNode);
+    dialog.replaceChildren();
+    if (dialog===modal) pendingZip = null;
+  });
+}
 function tooltip(event) {
   const node = event.target.closest("[data-hint]");
   const tip = $("#tip");
@@ -467,6 +659,19 @@ document.addEventListener("keydown",e=>{
     e.target.dispatchEvent(new MouseEvent("click",{bubbles:true}));
   }
 });
-const flashNode = $("#flash");
-theme();
-render();
+
+async function start() {
+  let value = "system";
+  try { value = localStorage.getItem("theme") || value; } catch {}
+  if (!["system","dark","light"].includes(value)) value = "system";
+  applyTheme(value);
+  await api.connect(value);
+  await refresh();
+  await followHash();
+}
+async function followHash() {
+  const id = location.hash.match(/^#logs\/(\d+)$/)?.[1];
+  if (id) await showLog(id);
+}
+window.addEventListener("hashchange",()=>perform(followHash));
+perform(start);
