@@ -17,48 +17,50 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly CoreHost core = new CoreHost();
     private readonly Icon normal = DrawIcon(false), anomaly = DrawIcon(true);
     private readonly NotifyIcon tray = new NotifyIcon();
-    private readonly ContextMenuStrip menu = new ContextMenuStrip();
-    private readonly Font menuFont = new Font("Microsoft YaHei UI", 10f);
-    private readonly ToolStripMenuItem status = new ToolStripMenuItem(Name + " · 启动中") { Enabled = false };
     private readonly Queue<CoreMessage> pending = new Queue<CoreMessage>();
     private RegisteredWaitHandle wakeHandler;
     private ToastForm current;
+    private TrayMenuForm popupMenu;
+    private string dataPath;
+    private string statusLabel = "启动中";
+    private bool hasAnomaly;
     private bool locked, stopped, closing, reportedError;
 
     public void Start(string deploy, string data, EventWaitHandle wake)
     {
+        dataPath = data;
         dispatcher.CreateControl();
         SystemEvents.SessionSwitch += SessionChanged;
         core.Start(deploy, data, Application.ExecutablePath,
             message => Post(() => Receive(message)), () => Post(CoreStopped));
         wakeHandler = ThreadPool.RegisterWaitForSingleObject(wake,
             delegate { Post(() => Send("open_ui")); }, null, Timeout.Infinite, false);
-        menu.Font = menuFont;
-        menu.ShowImageMargin = false;
-        menu.Items.Add(status);
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("打开管理控制台", null, delegate { Send("open_ui"); });
-        menu.Items.Add("立即全部签到", null, delegate { Send("checkin_all"); });
-        menu.Items.Add("打开运行数据目录", null, delegate { OpenDirectory(data); });
-        menu.Items.Add(new ToolStripSeparator());
-        var exit = menu.Items.Add("退出 Agent Checkin Hub", null, delegate { ExitThread(); });
-        int gap = Math.Max(5, menuFont.Height / 3);
-        menu.Padding = new Padding(6, gap + 2, 6, gap + 2);
-        foreach (ToolStripItem item in menu.Items)
-            if (item is ToolStripMenuItem) item.Padding = new Padding(12, gap, 16, gap);
-        menu.Opening += delegate {
-            var colors = new TrayColors();
-            menu.BackColor = colors.ToolStripDropDownBackground;
-            menu.Renderer = new TrayRenderer(colors, exit);
-            TrayStyle.RoundWindow(menu.Handle);
-        };
-        tray.ContextMenuStrip = menu;
-        tray.MouseClick += delegate(object sender, MouseEventArgs e) {
+        tray.MouseUp += delegate(object sender, MouseEventArgs e) {
             if (e.Button == MouseButtons.Left) Send("open_ui");
+            else if (e.Button == MouseButtons.Right) ShowTrayMenu();
         };
         tray.Icon = normal;
         tray.Text = Name;
         tray.Visible = true;
+    }
+
+    private void ShowTrayMenu()
+    {
+        if (popupMenu != null && !popupMenu.IsDisposed)
+        {
+            popupMenu.Close();
+            popupMenu = null;
+            return;
+        }
+        var items = new[] {
+            new TrayMenuForm.MenuEntry { Key = "console", Label = "打开管理控制台", Click = delegate { Send("open_ui"); } },
+            new TrayMenuForm.MenuEntry { Key = "checkin", Label = "立即全部签到", Click = delegate { Send("checkin_all"); } },
+            new TrayMenuForm.MenuEntry { Key = "folder", Label = "打开运行数据目录", Click = delegate { OpenDirectory(dataPath); } },
+            new TrayMenuForm.MenuEntry { Key = "exit", Label = "退出程序", Danger = true, SeparatorBefore = true, Click = delegate { ExitThread(); } }
+        };
+        popupMenu = new TrayMenuForm(statusLabel, hasAnomaly, items);
+        popupMenu.FormClosed += delegate { popupMenu = null; };
+        popupMenu.Show();
     }
 
     private void Post(Action action)
@@ -76,8 +78,10 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private void CoreStopped()
     {
         stopped = true;
+        hasAnomaly = true;
+        statusLabel = "已退出";
         tray.Icon = anomaly;
-        status.Text = tray.Text = Name + " · 核心已退出";
+        tray.Text = Name + " · 核心已退出";
         if (!reportedError) ShowError("核心意外退出，请重新启动 Agent Checkin Hub。");
     }
 
@@ -88,8 +92,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
             case "ready":
             case "state":
                 reportedError = false;
+                hasAnomaly = message.hasAnomaly;
+                statusLabel = message.hasAnomaly ? "存在异常" : "运行正常";
                 tray.Icon = message.hasAnomaly ? anomaly : normal;
-                status.Text = Name + (message.hasAnomaly ? " · 存在异常" : " · 运行正常");
                 string text = message.summaryText ?? Name;
                 tray.Text = text.Length <= 63 ? text : text.Substring(0, 62) + "…";
                 break;
@@ -105,7 +110,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 break;
             case "error":
                 reportedError = true;
-                status.Text = tray.Text = Name + " · 核心异常";
+                hasAnomaly = true;
+                statusLabel = "核心异常";
+                tray.Text = Name + " · 核心异常";
                 tray.Icon = anomaly;
                 ShowError(message.message);
                 break;
@@ -186,8 +193,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             if (wakeHandler != null) wakeHandler.Unregister(null);
             dispatcher.Dispose();
             tray.Dispose();
-            menu.Dispose();
-            menuFont.Dispose();
+            if (popupMenu != null && !popupMenu.IsDisposed) popupMenu.Dispose();
             normal.Dispose();
             anomaly.Dispose();
             if (current != null) current.Dispose();
