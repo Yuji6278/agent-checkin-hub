@@ -463,6 +463,8 @@ async function saveSettings(body,target) {
   }
   settings = next;
   if (body?.theme) applyTheme(body.theme);
+  const autoToggle = document.querySelector('[data-action="autoStart"]');
+  if (autoToggle) autoToggle.setAttribute("aria-checked", String(Boolean(settings.autoStart)));
   const portTarget = target || (body?.adminPort ? "admin" : body?.dataPort ? "data" : null);
   if (portTarget) {
     const input = document.querySelector(`[data-target="${portTarget}"] [name=port]`);
