@@ -37,7 +37,7 @@ function createPreview(theme) {
     [{id:"5", label:"演示账号", source:"离线样例"}], "/v1/example/card");
   const plugins = [sk, wb, example, bili];
   sk.iconUrl = "../plugins/skland/icon.png";
-  wb.iconUrl = "../plugins/workbuddy/icon.png";
+  wb.iconUrl = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" rx="10" fill="#1D4ED8"/><path d="M8 12.5L14.5 28L20 16.5L25.5 28L32 12.5" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="20" cy="9.5" r="2.6" fill="#7DD3FC"/></svg>');
   example.iconUrl = "../plugins/example/icon.svg";
   example.authUi.fields = [{key:"alias", label:"账号备注", required:true}];
   bili.accounts[0].auth = {alive:false,status:"expired"};
