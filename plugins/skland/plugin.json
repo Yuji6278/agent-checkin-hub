@@ -1,0 +1,71 @@
+{
+  "manifestVersion": 1,
+  "id": "skland",
+  "name": "森空岛",
+  "version": "1.0.0",
+  "description": "《明日方舟》与《明日方舟：终末地》双端每日自动签到，并提供终末地副屏只读展示卡片数据。",
+  "icon": "icon.svg",
+  "runtime": {
+    "type": "node",
+    "entry": "worker.cjs"
+  },
+  "capabilities": [
+    "accounts.list",
+    "auth.configure",
+    "auth.verify",
+    "checkin.run",
+    "data.query",
+    "health.check"
+  ],
+  "schedule": {
+    "timeZone": "Asia/Shanghai",
+    "resetTime": "00:00",
+    "defaultAutoTime": "00:07"
+  },
+  "limits": {
+    "timeoutSeconds": 90,
+    "maxConcurrency": 1
+  },
+  "authUi": {
+    "mode": "paste",
+    "title": "添加森空岛登录凭据",
+    "steps": [
+      "在已登录森空岛的浏览器中打开下方「官方凭证页」，确认返回 code: 0",
+      "全选复制整段 JSON（或仅复制 data.content 的值），粘贴到下方输入框即可自动裁切提取",
+      "若官网触发设备验证，可改选「网页会话 Cred」并在森空岛官网 F12 → Application → Local Storage 复制 SK_OAUTH_CRED_KEY"
+    ],
+    "links": [
+      { "label": "打开官方凭证页 (Token)", "url": "https://web-api.skland.com/account/info/hg" },
+      { "label": "打开森空岛官网 (Cred)", "url": "https://www.skland.com/" }
+    ],
+    "fields": [
+      { "key": "alias", "type": "text", "label": "账号备注", "required": true, "placeholder": "例如：官服主号" },
+      {
+        "key": "kind",
+        "type": "select",
+        "label": "凭据类型",
+        "required": true,
+        "defaultValue": "token",
+        "options": [
+          { "value": "token", "label": "鹰角通行证 Token（推荐，支持整段 JSON）" },
+          { "value": "cred", "label": "森空岛网页会话 Cred（SK_OAUTH_CRED_KEY）" }
+        ]
+      },
+      { "key": "token", "type": "secret_paste", "label": "登录凭据 / 完整 JSON", "required": true, "placeholder": "粘贴整段 JSON 或单行 token / cred" }
+    ]
+  },
+  "externalData": {
+    "enabledByDefault": false,
+    "routes": [
+      {
+        "id": "endfield-card",
+        "path": "/v1/endfield/card",
+        "description": "终末地副屏壁纸只读脱敏展示卡片（角色信息 + 理智/日常/通行证）",
+        "refreshCooldownSeconds": 300,
+        "maxStaleSeconds": 900,
+        "rateLimitWindowSeconds": 5,
+        "rateLimitMaxRequests": 10
+      }
+    ]
+  }
+}
