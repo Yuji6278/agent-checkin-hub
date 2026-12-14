@@ -70,8 +70,8 @@ flowchart TB
 | 发布包 | 内容说明 | 安装方式 |
 | :--- | :--- | :--- |
 | **`AgentCheckin-v<ver>-win64-portable.zip`** | 软件本体绿色便携包（含 `AgentCheckin.exe`、Node 24 核心、Web 控制台与内置便携 `node.exe`，不含插件，零环境依赖） | 解压至任意全英文目录，双击 `AgentCheckin.exe` 启动 |
-| **`plugin-skland-v1.0.0.zip`** | 森空岛官方平台插件包 | 在控制台点击「导入插件 (.zip)」直接拖入安装 |
-| **`plugin-example-v1.0.0.zip`** | 离线参考与契约测试插件包 | 在控制台点击「导入插件 (.zip)」直接拖入安装 |
+| **`plugin-skland-v1.0.0.zip`** | 森空岛插件包 | 在控制台点击「导入插件 (.zip)」直接拖入安装 |
+| **`plugin-<id>-v<ver>.zip`** | 其他独立分发的平台插件包（按需在 Release 页面下载） | 在控制台点击「导入插件 (.zip)」直接拖入安装 |
 
 ### 从源码运行与构建
 前置要求：Windows 10/11 + [Node.js 24+](https://nodejs.org/)（无需安装 .NET SDK，自动复用系统内置 `csc.exe`）。
@@ -87,7 +87,7 @@ npm test
 # 3. 编译超薄 C# 托盘壳（生成 dist/AgentCheckin.exe）
 npm run build:tray
 
-# 4. 生成三份独立 Release 压缩包（输出至 dist/release/）
+# 4. 生成 Release 压缩包（输出至 dist/release/）
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\package-release.ps1 -Version 0.1.0
 ```
 
@@ -96,7 +96,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\package-releas
 
 ---
 
-## 官方独立插件
+## 已有插件
 
 | 插件 ID | 名称 | 功能概要 | 对外只读子路由 |
 | :--- | :--- | :--- | :--- |
@@ -131,7 +131,7 @@ node src/cli/agent-checkin.mjs plugin test .\plugins\example --offline
 node src/cli/agent-checkin.mjs plugin install .\dist\release\plugin-skland-v1.0.0.zip
 ```
 
-> **私有插件提示**：如果你在本地编写了依赖第三方桌面客户端内部结构的私有插件，可将其放在 `.gitignore` 忽略的 `local-plugins/<id>/` 下。运行 `scripts/deploy.ps1` 时会自动同步到本机运行目录；使用 `scripts/package-release.ps1` 打公开三包 Release 时默认完全隔离。
+> **私有插件提示**：如果你在本地编写了依赖第三方桌面客户端内部结构的私有插件，可将其放在 `.gitignore` 忽略的 `local-plugins/<id>/` 下。运行 `scripts/deploy.ps1` 时会自动同步到本机运行目录；使用 `scripts/package-release.ps1` 打公开 Release 时默认隔离（如需一并打成独立插件包，可追加 `-IncludeLocalPlugins` 参数）。
 
 ---
 
@@ -140,9 +140,9 @@ node src/cli/agent-checkin.mjs plugin install .\dist\release\plugin-skland-v1.0.
 ```text
 agent-checkin-hub/
 ├─ contracts/          # 冻结的插件清单、三层信封、HTTP API 与托盘 IPC 契约
-├─ plugins/            # 官方独立插件源码（skland, example）
+├─ plugins/            # 已有插件源码（skland, example）
 ├─ preview/            # README 预览截图
-├─ scripts/            # 一键部署（deploy.ps1）与三包分离打包（package-release.ps1）
+├─ scripts/            # 一键部署（deploy.ps1）与 Release 分离打包（package-release.ps1）
 ├─ src/
 │  ├─ cli/             # 命令行校验、离线测试与安装工具
 │  ├─ core/            # Node.js 24 核心后台（双端口、SQLite、调度、执行器、ZIP、DPAPI、开机自启）

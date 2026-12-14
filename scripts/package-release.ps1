@@ -1,6 +1,7 @@
 ﻿param(
     [string]$Version = '0.1.0',
-    [string]$OutDir = ''
+    [string]$OutDir = '',
+    [switch]$IncludeLocalPlugins
 )
 
 $ErrorActionPreference = 'Stop'
@@ -44,9 +45,20 @@ try {
 
     # 3. Build Separate Plugin ZIPs (directly draggable into Web UI or CLI install)
     Write-Host "3. 打包独立插件压缩包..."
-    foreach ($pluginId in @('skland', 'example')) {
-        $pDir = Join-Path $repoRoot (Join-Path 'plugins' $pluginId)
+    $pluginDirs = @((Join-Path $repoRoot 'plugins\skland'))
+    if ($IncludeLocalPlugins) {
+        $localRoot = Join-Path $repoRoot 'local-plugins'
+        if (Test-Path $localRoot) {
+            foreach ($dir in (Get-ChildItem -Directory $localRoot)) {
+                if (Test-Path (Join-Path $dir.FullName 'plugin.json')) {
+                    $pluginDirs += $dir.FullName
+                }
+            }
+        }
+    }
+    foreach ($pDir in $pluginDirs) {
         $manifest = Get-Content (Join-Path $pDir 'plugin.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+        $pluginId = $manifest.id
         $pVer = $manifest.version
         $pZip = Join-Path $OutDir ("plugin-$pluginId-v$pVer.zip")
         if (Test-Path $pZip) { Remove-Item -Force $pZip }
@@ -57,5 +69,5 @@ try {
     if (Test-Path $stage) { Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue }
 }
 
-Write-Host "三包分离打包完成: $OutDir"
+Write-Host "Release 分离打包完成: $OutDir"
 Get-ChildItem $OutDir -Filter '*.zip' | Select-Object Name, Length | Format-Table -AutoSize
