@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agent Checkin Hub · 本机签到控制台</title>
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="mock-data.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header><div class="wrap bar">
+    <div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#485de5"/><path d="m8 15 10-6 6 3M8 21l10 6 10-6" fill="none" stroke="#bbcaff" stroke-width="2.5" stroke-linecap="round"/><path d="m12 16 6 5 10-11" stroke="white" stroke-width="3.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>Agent Checkin Hub</div>
+    <nav aria-label="主要功能"></nav>
+    <div class="row local"><span class="dot">本机运行中</span><button data-action="theme" id="theme"></button></div>
+  </div></header>
+  <main class="wrap"></main>
+  <dialog id="drawer"></dialog>
+  <dialog id="modal"></dialog>
+  <aside aria-live="polite"></aside>
+  <div id="tip" hidden></div>
+  <div id="flash" role="status"></div>
+</body>
+</html>

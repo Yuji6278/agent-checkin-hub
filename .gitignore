@@ -1,0 +1,17 @@
+node_modules/
+data/
+logs/
+secrets/
+dist/
+runtime/
+prototypes/
+*.db
+*.db-wal
+*.db-shm
+*.exe
+*.zip
+*.log
+.browser-check*
+.preview.png
+MEMORY.md
+last-result.json

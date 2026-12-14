@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Agent Checkin Hub Worker Envelope v1",
+  "type": "object",
+  "required": ["protocolVersion", "requestId", "pluginId", "operation", "coverage", "accounts"],
+  "properties": {
+    "protocolVersion": { "const": 1 },
+    "requestId": { "type": "string", "minLength": 1 },
+    "pluginId": { "type": "string", "minLength": 1 },
+    "operation": { "type": "string", "minLength": 1 },
+    "coverage": {
+      "type": "object",
+      "required": ["complete", "expectedAccounts", "reportedAccounts"],
+      "properties": {
+        "complete": { "type": "boolean" },
+        "expectedAccounts": { "type": "integer", "minimum": 0 },
+        "reportedAccounts": { "type": "integer", "minimum": 0 },
+        "warning": { "type": ["string", "null"] }
+      }
+    },
+    "accounts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["accountId", "label", "auth", "targets"],
+        "properties": {
+          "accountId": { "type": "string", "minLength": 1 },
+          "label": { "type": "string", "minLength": 1 },
+          "source": { "type": "string" },
+          "auth": {
+            "type": "object",
+            "required": ["alive", "status"],
+            "properties": {
+              "alive": { "type": "boolean" },
+              "status": { "enum": ["alive", "expiring", "expired", "auth_required", "error"] },
+              "expiresAt": { "type": ["string", "null"] },
+              "message": { "type": "string" }
+            }
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["targetId", "name", "status"],
+              "properties": {
+                "targetId": { "type": "string", "minLength": 1 },
+                "name": { "type": "string", "minLength": 1 },
+                "status": {
+                  "enum": [
+                    "claimed",
+                    "already_signed",
+                    "skipped_done_today",
+                    "failed",
+                    "auth_required",
+                    "unconfirmed",
+                    "missing_target",
+                    "not_applicable",
+                    "timeout",
+                    "protocol_error",
+                    "crashed"
+                  ]
+                },
+                "retryable": { "type": "boolean" },
+                "message": { "type": "string" },
+                "details": { "type": "object" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "details": { "type": "object" }
+  }
+}

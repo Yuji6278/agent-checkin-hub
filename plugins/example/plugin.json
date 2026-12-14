@@ -1,0 +1,58 @@
+{
+  "manifestVersion": 1,
+  "id": "example",
+  "name": "示例离线平台",
+  "version": "1.0.0",
+  "description": "离线参考插件，支持模拟成功、已签、保活失效、403、超时与脱敏数据查询。",
+  "icon": "icon.svg",
+  "runtime": {
+    "type": "node",
+    "entry": "worker.cjs"
+  },
+  "capabilities": [
+    "accounts.list",
+    "auth.configure",
+    "auth.verify",
+    "checkin.run",
+    "data.query",
+    "health.check"
+  ],
+  "schedule": {
+    "timeZone": "Asia/Shanghai",
+    "resetTime": "00:00",
+    "defaultAutoTime": "00:15"
+  },
+  "limits": {
+    "timeoutSeconds": 30,
+    "maxConcurrency": 1
+  },
+  "authUi": {
+    "mode": "paste",
+    "title": "添加示例离线账号",
+    "steps": [
+      "输入任意备注名与测试令牌（如 demo-ok / demo-403 / demo-expired）",
+      "支持直接粘贴 JSON 格式 {\"data\":{\"content\":\"demo-ok\"}} 测试自动裁切"
+    ],
+    "links": [
+      { "label": "查看契约文档", "url": "https://example.com" }
+    ],
+    "fields": [
+      { "key": "alias", "type": "text", "label": "账号备注", "required": true, "placeholder": "例如：测试主号" },
+      { "key": "token", "type": "secret_paste", "label": "测试令牌或 JSON", "required": true, "placeholder": "demo-ok / demo-403 / demo-expired" }
+    ]
+  },
+  "externalData": {
+    "enabledByDefault": false,
+    "routes": [
+      {
+        "id": "example-card",
+        "path": "/v1/example/card",
+        "description": "离线模拟只读展示卡片",
+        "refreshCooldownSeconds": 30,
+        "maxStaleSeconds": 600,
+        "rateLimitWindowSeconds": 5,
+        "rateLimitMaxRequests": 10
+      }
+    ]
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "name": "agent-checkin-hub",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Windows local unified auto-checkin hub with lightweight tray host, Node.js 24 core daemon, plugin subprocess runtime, and Web console.",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "start": "node src/core/main.mjs",
+    "cli": "node src/cli/agent-checkin.mjs",
+    "test": "node --test test/*.test.mjs",
+    "build:tray": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File src/tray/build.ps1"
+  }
+}
