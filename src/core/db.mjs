@@ -78,8 +78,15 @@ export function accounts(db, id) {
 }
 
 export function saveAuth(db, id, account) {
-  db.prepare('UPDATE accounts SET auth_json=?,expires_at=? WHERE plugin_id=? AND account_id=?')
-    .run(JSON.stringify(account.auth), account.auth.expiresAt ?? null, id, account.accountId)
+  const existing = db.prepare('SELECT 1 FROM accounts WHERE plugin_id=? AND account_id=?').get(id, account.accountId)
+  if (existing) {
+    db.prepare('UPDATE accounts SET label=?,auth_json=?,expires_at=? WHERE plugin_id=? AND account_id=?')
+      .run(account.label, JSON.stringify(account.auth), account.auth.expiresAt ?? null, id, account.accountId)
+  } else {
+    db.prepare(`INSERT INTO accounts VALUES(?,?,?,?,(SELECT coalesce(max(sort_order),-1)+1 FROM accounts WHERE plugin_id=?),NULL,NULL,?,'{}',?)`)
+      .run(id, account.accountId, account.label, account.source ?? 'external', id,
+        account.auth.expiresAt ?? null, JSON.stringify(account.auth))
+  }
 }
 
 export function daily(db, id, date) {

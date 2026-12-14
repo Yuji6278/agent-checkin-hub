@@ -154,20 +154,31 @@ export class Hub {
         timeoutMs: this.settings.requestTimeoutSeconds * 1000
       })
       if (operation === 'auth.configure') {
-        const [a] = response.accounts
-        check(response.accounts.length === 1 && covered([], response))
-        const { secretToStore, maskedSecret, meta = {} } = response.details
-        const key = safeName(a.accountId)
-        check(!p.accounts.some(item => item.id !== key && item.id.toLowerCase() === key.toLowerCase()))
-        const old = p.accounts.find(item => item.id === key)
-        if (secretToStore) await this.vault.set(p.id, key, secretToStore)
-        else if (old) this.vault.delete(p.id, key)
-        this.db.prepare(`INSERT OR REPLACE INTO accounts VALUES(?,?,?,?,?,?,?,?,?,?)`)
-          .run(p.id, key, a.label, a.source ?? 'managed', old?.sortOrder ?? p.accounts.length,
-            maskedSecret, secretToStore ? key : null, a.auth.expiresAt ?? null, JSON.stringify(meta), JSON.stringify(a.auth))
+        check(response.accounts.length >= 1 && covered([], response))
+        const { secretToStore, maskedSecret, meta = {}, pluginConfig } = response.details ?? {}
+        if (pluginConfig && object(pluginConfig)) {
+          const merged = { ...p.pluginConfig, ...pluginConfig }
+          this.db.prepare('UPDATE plugins SET plugin_config_json=? WHERE id=?').run(JSON.stringify(merged), p.id)
+        }
+        let firstKey = null
+        let sortBase = p.accounts.length
+        for (const a of response.accounts) {
+          const key = safeName(a.accountId)
+          if (!firstKey) firstKey = key
+          check(!p.accounts.some(item => item.id !== key && item.id.toLowerCase() === key.toLowerCase()))
+          const old = p.accounts.find(item => item.id === key)
+          const singleSecret = response.accounts.length === 1 ? secretToStore : null
+          const singleMask = response.accounts.length === 1 ? maskedSecret : null
+          const itemMeta = a.meta && object(a.meta) ? a.meta : (response.accounts.length === 1 ? meta : {})
+          if (singleSecret) await this.vault.set(p.id, key, singleSecret)
+          else if (old && response.accounts.length === 1) this.vault.delete(p.id, key)
+          this.db.prepare(`INSERT OR REPLACE INTO accounts VALUES(?,?,?,?,?,?,?,?,?,?)`)
+            .run(p.id, key, a.label, a.source ?? 'managed', old?.sortOrder ?? sortBase++,
+              singleMask ?? null, singleSecret ? key : null, a.auth.expiresAt ?? null, JSON.stringify(itemMeta), JSON.stringify(a.auth))
+        }
         this.snapshots.clear()
         const all = accounts(this.db, p.id)
-        return { account: all.find(item => item.id === key), accounts: all }
+        return { account: all.find(item => item.id === firstKey), accounts: all }
       }
       if (operation === 'auth.verify') {
         for (const a of response.accounts) saveAuth(this.db, p.id, a)
