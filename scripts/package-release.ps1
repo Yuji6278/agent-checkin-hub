@@ -45,7 +45,12 @@ try {
 
     # 3. Build Separate Plugin ZIPs (directly draggable into Web UI or CLI install)
     Write-Host "3. 打包独立插件压缩包..."
-    $pluginDirs = @((Join-Path $repoRoot 'plugins\skland'))
+    $pluginDirs = @()
+    foreach ($dir in (Get-ChildItem -Directory (Join-Path $repoRoot 'plugins'))) {
+        if (Test-Path (Join-Path $dir.FullName 'plugin.json')) {
+            $pluginDirs += $dir.FullName
+        }
+    }
     if ($IncludeLocalPlugins) {
         $localRoot = Join-Path $repoRoot 'local-plugins'
         if (Test-Path $localRoot) {

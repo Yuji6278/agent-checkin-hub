@@ -17,9 +17,8 @@ Write-Host "2. 同步运行文件至部署目录: $TargetDir"
 New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
 Copy-Item -Force $builtExe (Join-Path $TargetDir 'AgentCheckin.exe')
 Copy-Item -Force (Join-Path $repoRoot 'package.json') (Join-Path $TargetDir 'package.json')
-Copy-Item -Force (Join-Path $repoRoot 'README.md') (Join-Path $TargetDir 'README.md')
 
-foreach ($sub in @('src\core', 'src\cli', 'web', 'contracts', 'plugins\example', 'plugins\skland')) {
+foreach ($sub in @('src\core', 'src\cli', 'web', 'contracts', 'plugins\skland', 'plugins\workbuddy')) {
     $srcPath = Join-Path $repoRoot $sub
     $dstPath = Join-Path $TargetDir $sub
     if (Test-Path $dstPath) { Remove-Item -Recurse -Force $dstPath }

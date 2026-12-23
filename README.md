@@ -48,6 +48,7 @@ GitHub [Releases](https://github.com/Yuji6278/agent-checkin-hub/releases) 采用
 | :--- | :--- | :--- |
 | **`AgentCheckin-v<ver>-win64-portable.zip`** | 软件本体绿色便携包（内置便携 `node.exe`，零环境依赖，不含插件） | 解压至任意**纯英文目录**，双击 `AgentCheckin.exe` 启动 |
 | **`plugin-skland-v1.0.0.zip`** | 森空岛插件包 | 在 Web 控制台点击「导入插件 (.zip)」直接拖入安装 |
+| **`plugin-workbuddy-v1.1.0.zip`** | WorkBuddy 插件包 | 在 Web 控制台点击「导入插件 (.zip)」直接拖入安装 |
 | **`plugin-<id>-v<ver>.zip`** | 其他独立平台插件包 | 在 Web 控制台点击「导入插件 (.zip)」直接拖入安装 |
 
 ### 2. 已有插件
@@ -55,7 +56,7 @@ GitHub [Releases](https://github.com/Yuji6278/agent-checkin-hub/releases) 采用
 | 插件 ID | 名称 | 功能概要 | 对外只读子路由 |
 | :--- | :--- | :--- | :--- |
 | `skland` | **森空岛** | 覆盖《明日方舟》《明日方舟：终末地》《来自星尘》《泡姆泡姆》：账号凭据管理、角色绑定、每日自动签到与只读脱敏卡片数据 | `/v1/arknights/card/<短ID>`<br>`/v1/endfield/card/<短ID>`<br>`/v1/exastris/card/<短ID>`<br>`/v1/popucom/card/<短ID>` |
-| `example` | **示例离线平台** | 零网络参考实现，用于离线验证成功、已签、403、过期、超时、崩溃与脱敏校验 | `/v1/example/card/<短ID>` |
+| `workbuddy` | **WorkBuddy** | WorkBuddy 单/多账号每日自动签到（兼容 `cc-switch` 备份，凭据仅在客户端内存中短暂解密、绝不落盘）与签到状态摘要 | `/v1/workbuddy/status` |
 
 ### 3. 与终末地副屏壁纸联动
 
@@ -107,7 +108,7 @@ flowchart TB
     end
 
     Runner --> P1["plugins/skland (森空岛)"]
-    Runner --> P2["plugins/example (离线参考)"]
+    Runner --> P2["plugins/workbuddy (WorkBuddy)"]
     Runner --> Pn["plugins/&lt;自定义插件&gt;"]
     Ext -->|白名单脱敏快照 + 冷却缓存| WE["Wallpaper Engine 壁纸 / 本机小组件"]
 ```
@@ -127,8 +128,8 @@ flowchart TB
 # 校验插件清单与目录合法性
 node src/cli/agent-checkin.mjs plugin validate .\plugins\skland
 
-# 对参考插件运行 8 项离线契约测试
-node src/cli/agent-checkin.mjs plugin test .\plugins\example --offline
+# 对离线测试夹具运行 8 项契约自检
+node src/cli/agent-checkin.mjs plugin test .\test\fixtures\example --offline
 
 # 通过命令行安装或覆盖升级插件（保留账号配置）
 node src/cli/agent-checkin.mjs plugin install .\dist\release\plugin-skland-v1.0.0.zip
@@ -141,14 +142,14 @@ node src/cli/agent-checkin.mjs plugin install .\dist\release\plugin-skland-v1.0.
 ```text
 agent-checkin-hub/
 ├─ contracts/          # 插件清单、三层信封、HTTP API 与托盘 IPC 契约
-├─ plugins/            # 公开插件源码（skland, example）
+├─ plugins/            # 公开插件源码（skland, workbuddy）
 ├─ preview/            # README 预览截图
 ├─ scripts/            # 本机单向部署（deploy.ps1）与分离打包（package-release.ps1）
 ├─ src/
 │  ├─ cli/             # 命令行校验、离线测试与安装工具
 │  ├─ core/            # Node.js 24 核心后台（双端口、SQLite、调度、执行器、ZIP、DPAPI、开机自启）
 │  └─ tray/            # 超薄 C# 原生托盘壳、Win11 菜单、左下角 Toast、Job Object、文件选择器
-├─ test/               # 零网络自动化测试套件（node --test）
+├─ test/               # 零网络自动化测试套件（node --test，含 test/fixtures/ 测试夹具）
 └─ web/                # 零构建静态 Web 控制台与独立离线验收页 preview.html
 ```
 

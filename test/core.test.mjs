@@ -20,7 +20,7 @@ const temporary = () => fs.mkdtempSync(path.join(os.tmpdir(), 'checkin-test-'))
 function fixture() {
   const root = temporary()
   fs.mkdirSync(path.join(root, 'plugins'))
-  fs.cpSync(path.resolve('plugins/example'), path.join(root, 'plugins/example'), { recursive: true })
+  fs.cpSync(path.resolve('test/fixtures/example'), path.join(root, 'plugins/example'), { recursive: true })
   const data = path.join(root, 'data')
   const hub = new Hub({ deployDir: root, dataDir: data, vault: { async set() {}, async get() { return 'demo-ok' }, delete() {} } })
   return { root, data, hub, clean: () => { hub.db.close(); fs.rmSync(root, { recursive: true, force: true }) } }
@@ -81,12 +81,12 @@ test('CLI validate, offline matrix, directory install and list', t => {
   t.after(() => fs.rmSync(root, { recursive: true, force: true }))
   const cli = (...args) => JSON.parse(execFileSync(process.execPath, ['src/cli/agent-checkin.mjs',
     'plugin', ...args, '--deploy-dir', root, '--data-dir', path.join(root, 'data')], { windowsHide: true }))
-  assert.equal(cli('validate', 'plugins/example').valid, true)
-  const { passed } = cli('test', 'plugins/example', '--offline')
+  assert.equal(cli('validate', 'test/fixtures/example').valid, true)
+  const { passed } = cli('test', 'test/fixtures/example', '--offline')
   assert.deepEqual(passed.sort(), ['ok','403','expired','partial','timeout','crash','skipAlreadyDone','redaction'].sort())
-  assert.equal(cli('install', 'plugins/example').action, 'installed')
+  assert.equal(cli('install', 'test/fixtures/example').action, 'installed')
   assert.equal(cli('list')[0].enabled, false)
-  assert.equal(cli('install', 'plugins/example', '--overwrite').action, 'upgraded')
+  assert.equal(cli('install', 'test/fixtures/example', '--overwrite').action, 'upgraded')
 })
 
 test('ZIP import, conflict, overwrite preserving settings and traversal rejection', async t => {
@@ -96,8 +96,8 @@ test('ZIP import, conflict, overwrite preserving settings and traversal rejectio
     hub.db.close()
     fs.rmSync(root, { recursive: true, force: true })
   })
-  const files = Object.fromEntries(fs.readdirSync('plugins/example').map(name =>
-    ['example/' + name, fs.readFileSync(path.join('plugins/example', name))]))
+  const files = Object.fromEntries(fs.readdirSync('test/fixtures/example').map(name =>
+    ['example/' + name, fs.readFileSync(path.join('test/fixtures/example', name))]))
   const archive = zip(files)
   assert.equal(hub.install(archive).plugin.enabled, false)
   assert.throws(() => hub.install(archive), { code: 'PLUGIN_CONFLICT', status: 409 })
@@ -368,7 +368,7 @@ test('disabled discovery, icon whitelist, account routes and global timing over 
   const icons = path.join(root, 'plugins/example/icons')
   fs.mkdirSync(icons)
   fs.copyFileSync('plugins/skland/icons/endfield.png', path.join(icons, 'game.png'))
-  fs.copyFileSync('plugins/example/icon.svg', path.join(icons, 'game.svg'))
+  fs.copyFileSync('test/fixtures/example/icon.svg', path.join(icons, 'game.svg'))
   fs.writeFileSync(path.join(icons, 'bad.js'), 'not an image')
   hub.settings.adminPort = hub.settings.dataPort = 0
   const service = await serveAdmin(hub)

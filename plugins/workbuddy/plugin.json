@@ -1,0 +1,71 @@
+{
+  "manifestVersion": 1,
+  "id": "workbuddy",
+  "name": "WorkBuddy",
+  "version": "1.1.0",
+  "description": "WorkBuddy 多账号每日签到（独立内嵌版：凭据仅在客户端内存中短暂解密，绝不落盘或写回 cc-switch）。",
+  "icon": "icon.png",
+  "runtime": {
+    "type": "node",
+    "entry": "worker.cjs"
+  },
+  "capabilities": [
+    "accounts.list",
+    "auth.configure",
+    "auth.verify",
+    "checkin.run",
+    "data.query",
+    "health.check"
+  ],
+  "schedule": {
+    "timeZone": "Asia/Shanghai",
+    "resetTime": "00:00",
+    "defaultAutoTime": "00:05"
+  },
+  "limits": {
+    "timeoutSeconds": 180,
+    "maxConcurrency": 1
+  },
+  "authUi": {
+    "mode": "external_client",
+    "title": "配置 WorkBuddy 客户端路径（只读）",
+    "steps": [
+      "WorkBuddy 登录态完全由本地客户端托管，本插件绝不提取、落盘明文令牌或改写 cc-switch",
+      "单账号用户无需安装 cc-switch，留空即可仅签本机当前登录账号；多账号用户自动读取 cc-switch 备份",
+      "若备份账号临近到期或已过期，在 WorkBuddy 客户端登录后于 cc-switch 切换保存一次即可续期"
+    ],
+    "links": [],
+    "fields": [
+      {
+        "key": "exePath",
+        "type": "file_path",
+        "label": "WorkBuddy 客户端路径（优先自动检测，检测失败需要手动选择）",
+        "accept": ".exe",
+        "required": false,
+        "placeholder": "支持顶层 WorkBuddy.exe 或具体版本 WorkBuddy-app.exe"
+      },
+      {
+        "key": "ccSwitchPath",
+        "type": "file_path",
+        "label": "cc-switch 备份文件路径（多账号可选，优先自动检测，检测失败需要手动选择）",
+        "accept": ".json",
+        "required": false,
+        "placeholder": "单账号可留空；多账号默认 %USERPROFILE%\\.cc-switch\\workbuddy_accounts.json"
+      }
+    ]
+  },
+  "externalData": {
+    "enabledByDefault": true,
+    "routes": [
+      {
+        "id": "workbuddy-status",
+        "path": "/v1/workbuddy/status",
+        "description": "WorkBuddy 账号签到状态、连续天数与积分只读脱敏摘要（不含任何凭据）",
+        "refreshCooldownSeconds": 60,
+        "maxStaleSeconds": 900,
+        "rateLimitWindowSeconds": 5,
+        "rateLimitMaxRequests": 10
+      }
+    ]
+  }
+}
