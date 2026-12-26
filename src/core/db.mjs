@@ -127,8 +127,18 @@ export function record(db, plugin, batchId, trigger, businessDate, response, att
     const authOk = complete && reported.every(a => a.auth.alive)
     const upsert = db.prepare(`INSERT INTO daily_results VALUES(?,?,?,?,?,?)
       ON CONFLICT DO UPDATE SET status=excluded.status,done=excluded.done WHERE daily_results.done=0`)
+    const delStale = db.prepare(`DELETE FROM daily_results
+      WHERE plugin_id=? AND account_id=? AND business_date=? AND done=0 AND target_id=?`)
     for (const account of reported) {
       saveAuth(db, plugin.id, account)
+      if (account.auth.alive && account.targets.length > 0) {
+        const currentIds = new Set(account.targets.map(t => t.targetId))
+        for (const prev of daily(db, plugin.id, businessDate)) {
+          if (prev.account_id === account.accountId && !prev.done && !currentIds.has(prev.target_id)) {
+            delStale.run(plugin.id, account.accountId, businessDate, prev.target_id)
+          }
+        }
+      }
       for (const target of account.targets) {
         // Only server-confirmed successes can establish a new daily result.
         const done = ['claimed', 'already_signed'].includes(target.status)

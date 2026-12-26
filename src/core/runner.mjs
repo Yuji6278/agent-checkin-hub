@@ -46,11 +46,28 @@ export async function runWorker(plugin, operation, options) {
   fs.mkdirSync(work, { recursive: true })
   const request = { protocolVersion: 1, requestId: randomUUID(), pluginId: plugin.id, operation,
     dataDir: work, config, accounts, payload }
+  const inputSecrets = accounts.map(a => a.secret).filter(Boolean)
+  if (operation === 'auth.configure') {
+    for (const [k, v] of Object.entries(payload)) {
+      if (typeof v !== 'string' || !/token|secret|password|cookie|cred/i.test(k)) continue
+      inputSecrets.push(v)
+      try {
+        const parsed = JSON.parse(v)
+        for (const inner of [parsed?.data?.content, parsed?.cred, parsed?.token, parsed?.value]) {
+          if (typeof inner === 'string' && inner.length >= 6) inputSecrets.push(inner)
+        }
+      } catch {
+        // Not JSON; raw string is already in inputSecrets.
+      }
+    }
+  }
   const raw = await new Promise((resolve, reject) => {
-    const child = spawn(exe, args, { cwd: plugin.dir, env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] })
+    const child = spawn(exe, args, { cwd: plugin.dir, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
     let failure
     const chunks = []
+    const errChunks = []
     let size = 0
+    let errSize = 0
     function stop(code) {
       failure ??= code
       child.kill('SIGKILL')
@@ -65,11 +82,24 @@ export async function runWorker(plugin, operation, options) {
       if (size > 1024 * 1024) stop('protocol_error')
       else chunks.push(chunk)
     })
+    child.stderr.on('data', chunk => {
+      if (errSize >= 4096) return
+      const take = chunk.subarray(0, 4096 - errSize)
+      errSize += take.length
+      errChunks.push(take)
+    })
     child.once('close', code => {
       clearTimeout(timer)
       signal?.removeEventListener('abort', abort)
       if (failure || code !== 0) {
-        const message = failure === 'runtime_error' ? plugin.runtime.type + ' 运行时启动失败' : '插件执行失败'
+        let message = failure === 'runtime_error' ? plugin.runtime.type + ' 运行时启动失败' : '插件执行失败'
+        if (failure === 'timeout') {
+          message = '插件执行超时'
+        } else if (!failure && errChunks.length) {
+          const detail = redact(Buffer.concat(errChunks).toString('utf8'), inputSecrets)
+            .split(/\r?\n/).map(line => line.trim()).find(Boolean)
+          if (detail) message = detail.slice(0, 240)
+        }
         reject(Object.assign(new Error(message), { status: failure === 'timeout' ? 504 : 502, code: failure ?? 'crashed' }))
       } else resolve(Buffer.concat(chunks))
     })

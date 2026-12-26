@@ -430,3 +430,42 @@ test('disabled discovery, icon whitelist, account routes and global timing over 
   assert.equal(run.mock.callCount(), 2)
   assert.equal(hub.snapshots.size, 3)
 })
+
+test('worker non-zero exit surfaces redacted stderr message', async t => {
+  const { hub, clean } = fixture()
+  t.after(clean)
+  const manifest = hub.plugins.get('example')
+  const failWorker = path.join(manifest.dir, 'fail-stderr.cjs')
+  fs.writeFileSync(failWorker, "process.stderr.write('认证失败：' + 'SUPER_SECRET_TOKEN_123' + '\\nsecond line\\n'); process.exit(1);\n")
+  manifest.runtime = { type: 'node', entry: 'fail-stderr.cjs' }
+  const plugin = hub.patch('example', { enabled: true })
+  await assert.rejects(
+    hub.execute(plugin, 'auth.configure', { alias: 'Test', token: JSON.stringify({ data: { content: 'SUPER_SECRET_TOKEN_123' } }) }, []),
+    err => err.message === '认证失败：***' && err.status === 502 && err.code === 'crashed'
+  )
+})
+
+test('stale unfinished placeholder targets are pruned after auth recovers', t => {
+  const { hub, clean } = fixture()
+  t.after(clean)
+  const p = hub.patch('example', { enabled: true })
+  hub.db.prepare("INSERT INTO accounts VALUES('example','acc1','主号','managed',0,NULL,NULL,NULL,'{}','{\"alive\":false,\"status\":\"auth_required\"}','ex1')").run()
+  const plugin = hub.plugin('example')
+  const fail = record(hub.db, plugin, null, 'auto', '2026-12-27', {
+    coverage: { complete: true, expectedAccounts: 1, reportedAccounts: 1, warning: null },
+    accounts: [{ accountId: 'acc1', label: '主号', auth: { alive: false, status: 'auth_required' },
+      targets: [{ targetId: 'arknights_unavailable', status: 'auth_required' }, { targetId: 'endfield_unavailable', status: 'auth_required' }] }],
+    details: {}
+  }, [{ status: 'completed' }])
+  assert.equal(fail.checkinOk, false)
+  const ok = record(hub.db, hub.plugin('example'), null, 'manual', '2026-12-27', {
+    coverage: { complete: true, expectedAccounts: 1, reportedAccounts: 1, warning: null },
+    accounts: [{ accountId: 'acc1', label: '主号', auth: { alive: true, status: 'alive' },
+      targets: [{ targetId: 'ark_1', status: 'claimed' }, { targetId: 'endfield_1', status: 'claimed' }] }],
+    details: {}
+  }, [{ status: 'completed' }])
+  assert.equal(ok.checkinOk, true)
+  assert.equal(ok.isAnomaly, false)
+  const rows = hub.db.prepare("SELECT target_id, done FROM daily_results WHERE plugin_id='example' AND business_date='2026-12-27' ORDER BY target_id").all()
+  assert.deepEqual(rows.map(r => [r.target_id, r.done]), [['ark_1', 1], ['endfield_1', 1]])
+})
